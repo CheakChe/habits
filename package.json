@@ -69,7 +69,7 @@
     ]
   },
   "optionalDependencies": {
-    "@emnapi/core": "2.0.0-beta.2",
+    "@emnapi/core": "2.0.0-beta.5",
     "@emnapi/runtime": "2.0.0-beta.2"
   }
 }
