@@ -1,5 +1,6 @@
-import { DomainSnapshot, Habit } from '../types/domain';
+import { DomainSnapshot, Habit, HabitCheckin } from '../types/domain';
 import { HabitSchedule } from './habit-schedule';
+import { StreakCalculator } from './streak-calculator';
 import { computeCrossDomainLoad, computeMultiModeHeatmap } from './analytics/cross-domain';
 import {
   computeAtRiskHabits,
@@ -46,17 +47,25 @@ export class AdvancedAnalytics {
     const s = Math.min(params.startDay, params.endDay);
     const e = Math.min(Math.max(params.startDay, params.endDay), todayDay);
 
-    const targetHabitIds = new Set(targetHabits.map((h) => h.id));
-    const doneByHabit = new Map<number, Set<number>>();
+    const targetHabitIds = new Set<string>();
+    const targetHabitById = new Map<string, Habit>();
+    const doneByHabit = new Map<string, Set<number>>();
+    const checkinsByHabit = new Map<string, HabitCheckin[]>();
 
     for (const h of targetHabits) {
-      const doneSet = new Set<number>();
-      for (const c of snapshot.checkins) {
-        if (c.habitId === h.id && HabitSchedule.isCheckinDoneForDay(h, c, c.dayIndex)) {
-          doneSet.add(c.dayIndex);
-        }
+      targetHabitIds.add(h.id);
+      targetHabitById.set(h.id, h);
+      doneByHabit.set(h.id, new Set<number>());
+      checkinsByHabit.set(h.id, []);
+    }
+
+    for (const c of snapshot.checkins) {
+      const h = targetHabitById.get(c.habitId);
+      if (!h) continue;
+      checkinsByHabit.get(h.id)!.push(c);
+      if (HabitSchedule.isCheckinDoneForDay(h, c, c.dayIndex)) {
+        doneByHabit.get(h.id)!.add(c.dayIndex);
       }
-      doneByHabit.set(h.id, doneSet);
     }
 
     const bounceBack = computeBounceBack(targetHabits, doneByHabit, s, e, todayDay);
@@ -66,7 +75,8 @@ export class AdvancedAnalytics {
       doneByHabit,
       s,
       e,
-      todayDay
+      todayDay,
+      checkinsByHabit
     );
     const habitWeekdayMatrix = computeHabitWeekdayMatrix(
       targetHabits,
@@ -74,11 +84,25 @@ export class AdvancedAnalytics {
       doneByHabit,
       s,
       e,
-      todayDay
+      todayDay,
+      checkinsByHabit
     );
     const flexibleInsight = computeFlexibleInsight(targetHabits, doneByHabit, s, e, todayDay);
-    const measuredIntensity = computeMeasuredIntensity(targetHabits, snapshot.checkins, s, e);
-    const scheduleImpacts = computeScheduleImpacts(targetHabits, snapshot.checkins, s, e, todayDay);
+    const measuredIntensity = computeMeasuredIntensity(
+      targetHabits,
+      snapshot.checkins,
+      s,
+      e,
+      checkinsByHabit
+    );
+    const scheduleImpacts = computeScheduleImpacts(
+      targetHabits,
+      snapshot.checkins,
+      s,
+      e,
+      todayDay,
+      checkinsByHabit
+    );
     const loggingDiscipline = computeLoggingDiscipline(
       targetHabits,
       targetHabitIds,
@@ -97,6 +121,21 @@ export class AdvancedAnalytics {
       todayDay,
       7
     );
+
+    const minHeatmapStart = e - (104 * 7 - 1);
+    const clampedHeatmapStart = Math.max(Math.min(s, e), minHeatmapStart);
+    const sharedStatsStart = e >= s ? Math.min(s, clampedHeatmapStart) : clampedHeatmapStart;
+    const sharedDayStats =
+      e >= sharedStatsStart && targetHabits.length > 0
+        ? StreakCalculator.getPeriodDayStats(
+            targetHabits,
+            snapshot.checkins,
+            sharedStatsStart,
+            e,
+            todayDay
+          )
+        : undefined;
+
     const crossDomainLoad = computeCrossDomainLoad(
       targetHabits,
       snapshot.checkins,
@@ -104,7 +143,8 @@ export class AdvancedAnalytics {
       s,
       e,
       todayDay,
-      timeZone
+      timeZone,
+      sharedDayStats
     );
     const multiHeatmap = computeMultiModeHeatmap(
       targetHabits,
@@ -113,7 +153,8 @@ export class AdvancedAnalytics {
       s,
       e,
       todayDay,
-      timeZone
+      timeZone,
+      sharedDayStats
     );
     const notesInsights = computeNotesInsights(
       targetHabits,

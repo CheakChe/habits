@@ -95,7 +95,7 @@ test('CivilCalendar formats strings, parses input dates, and builds month grids'
 test('StreakCalculator handles allowPendingEndDay, broken streaks, longest vs current, and habit isolation', () => {
   const mon = CivilCalendar.fromLocalDate(2026, 11, 2);
   const habit: Habit = {
-    id: 1,
+    id: 'h-1',
     name: 'Daily',
     color: '#3B82F6',
     weekdays: 0b1111111, // every day
@@ -108,15 +108,15 @@ test('StreakCalculator handles allowPendingEndDay, broken streaks, longest vs cu
 
   // Streak of 3 (days 0,1,2), gap on day 3, streak of 2 (days 4,5), day 6 pending
   const checkins: HabitCheckin[] = [
-    { habitId: 1, dayIndex: mon + 0, done: true, updatedAt: 10 },
-    { habitId: 1, dayIndex: mon + 1, done: true, updatedAt: 10 },
-    { habitId: 1, dayIndex: mon + 2, done: true, updatedAt: 10 },
-    { habitId: 1, dayIndex: mon + 3, done: false, updatedAt: 10 },
-    { habitId: 1, dayIndex: mon + 4, done: true, updatedAt: 10 },
-    { habitId: 1, dayIndex: mon + 5, done: true, updatedAt: 10 },
+    { habitId: 'h-1', dayIndex: mon + 0, done: true, updatedAt: 10 },
+    { habitId: 'h-1', dayIndex: mon + 1, done: true, updatedAt: 10 },
+    { habitId: 'h-1', dayIndex: mon + 2, done: true, updatedAt: 10 },
+    { habitId: 'h-1', dayIndex: mon + 3, done: false, updatedAt: 10 },
+    { habitId: 'h-1', dayIndex: mon + 4, done: true, updatedAt: 10 },
+    { habitId: 'h-1', dayIndex: mon + 5, done: true, updatedAt: 10 },
     // Other habit should be completely ignored
-    { habitId: 99, dayIndex: mon + 3, done: true, updatedAt: 10 },
-    { habitId: 99, dayIndex: mon + 6, done: true, updatedAt: 10 },
+    { habitId: 'h-99', dayIndex: mon + 3, done: true, updatedAt: 10 },
+    { habitId: 'h-99', dayIndex: mon + 6, done: true, updatedAt: 10 },
   ];
 
   // With allowPendingEndDay = true, pending day 6 preserves streak of 2
@@ -138,7 +138,7 @@ test('StreakCalculator handles allowPendingEndDay, broken streaks, longest vs cu
 test('StreakCalculator ignores off-schedule check-ins in scheduled metrics', () => {
   const mon = CivilCalendar.fromLocalDate(2026, 11, 2);
   const habit: Habit = {
-    id: 1,
+    id: 'h-1',
     name: 'Weekdays only',
     color: '#22C55E',
     weekdays: 0b0011111, // Mon-Fri
@@ -149,8 +149,8 @@ test('StreakCalculator ignores off-schedule check-ins in scheduled metrics', () 
     updatedAt: 1000,
   };
   const checkins: HabitCheckin[] = [
-    { habitId: 1, dayIndex: mon + 4, done: true, updatedAt: 1 }, // Fri
-    { habitId: 1, dayIndex: mon + 5, done: true, updatedAt: 1 }, // Sat (off-schedule)
+    { habitId: 'h-1', dayIndex: mon + 4, done: true, updatedAt: 1 }, // Fri
+    { habitId: 'h-1', dayIndex: mon + 5, done: true, updatedAt: 1 }, // Sat (off-schedule)
   ];
 
   const metrics = StreakCalculator.calculate(habit, checkins, mon + 4, mon + 6, true);
@@ -167,7 +167,7 @@ test('StreakCalculator.calculateWeeklyProgress respects habit weekdays and start
   const mwfMask = 0b0010101; // Mon, Wed, Fri (3 days/week)
 
   const mwfHabit: Habit = {
-    id: 1,
+    id: 'h-1',
     name: 'Strength',
     color: '#3B82F6',
     weekdays: mwfMask,
@@ -180,9 +180,9 @@ test('StreakCalculator.calculateWeeklyProgress respects habit weekdays and start
 
   // On Wednesday with Mon & Wed done, Fri upcoming -> 2/3 this week, not complete
   const checkinsPartial: HabitCheckin[] = [
-    { habitId: 1, dayIndex: mon, done: true, updatedAt: 1 },
-    { habitId: 1, dayIndex: mon + 1, done: true, updatedAt: 1 }, // Tue off-schedule ignored
-    { habitId: 1, dayIndex: wed, done: true, updatedAt: 1 },
+    { habitId: 'h-1', dayIndex: mon, done: true, updatedAt: 1 },
+    { habitId: 'h-1', dayIndex: mon + 1, done: true, updatedAt: 1 }, // Tue off-schedule ignored
+    { habitId: 'h-1', dayIndex: wed, done: true, updatedAt: 1 },
   ];
   const midWeek = StreakCalculator.calculateWeeklyProgress(mwfHabit, checkinsPartial, wed);
   assert.equal(midWeek.weekStart, mon);
@@ -194,7 +194,7 @@ test('StreakCalculator.calculateWeeklyProgress respects habit weekdays and start
   // On Friday with Mon, Wed, Fri done -> 3/3 Week complete
   const checkinsDone: HabitCheckin[] = [
     ...checkinsPartial,
-    { habitId: 1, dayIndex: fri, done: true, updatedAt: 2 },
+    { habitId: 'h-1', dayIndex: fri, done: true, updatedAt: 2 },
   ];
   const fullWeek = StreakCalculator.calculateWeeklyProgress(mwfHabit, checkinsDone, fri);
   assert.equal(fullWeek.completedDays, 3);
@@ -202,10 +202,10 @@ test('StreakCalculator.calculateWeeklyProgress respects habit weekdays and start
   assert.equal(fullWeek.isComplete, true);
 
   // Habit started on Wednesday (only Wed & Fri scheduled this week -> 2 scheduled)
-  const midWeekStartHabit: Habit = { ...mwfHabit, id: 2, startDay: wed };
+  const midWeekStartHabit: Habit = { ...mwfHabit, id: 'h-2', startDay: wed };
   const startedWed = StreakCalculator.calculateWeeklyProgress(
     midWeekStartHabit,
-    [{ habitId: 2, dayIndex: wed, done: true, updatedAt: 1 }],
+    [{ habitId: 'h-2', dayIndex: wed, done: true, updatedAt: 1 }],
     wed
   );
   assert.equal(startedWed.completedDays, 1);
@@ -213,7 +213,7 @@ test('StreakCalculator.calculateWeeklyProgress respects habit weekdays and start
   assert.equal(startedWed.isComplete, false);
 
   // Habit scheduled to start next week -> 0/0, not complete
-  const futureHabit: Habit = { ...mwfHabit, id: 3, startDay: mon + 7 };
+  const futureHabit: Habit = { ...mwfHabit, id: 'h-3', startDay: mon + 7 };
   const futureWeek = StreakCalculator.calculateWeeklyProgress(futureHabit, [], wed);
   assert.equal(futureWeek.completedDays, 0);
   assert.equal(futureWeek.scheduledDays, 0);
@@ -242,7 +242,7 @@ test('StreakCalculator.summarizeHabitsForPeriod computes done/missed counts and 
   const start = today - 3; // 4 days total
 
   const h1: Habit = {
-    id: 1,
+    id: 'h-1',
     name: 'Half done',
     color: '#3B82F6',
     weekdays: 127,
@@ -253,7 +253,7 @@ test('StreakCalculator.summarizeHabitsForPeriod computes done/missed counts and 
     updatedAt: 100,
   };
   const h2: Habit = {
-    id: 2,
+    id: 'h-2',
     name: 'Perfect',
     color: '#22C55E',
     weekdays: 127,
@@ -264,7 +264,7 @@ test('StreakCalculator.summarizeHabitsForPeriod computes done/missed counts and 
     updatedAt: 100,
   };
   const h3: Habit = {
-    id: 3,
+    id: 'h-3',
     name: 'Archived perfect',
     color: '#A855F7',
     weekdays: 127,
@@ -276,22 +276,22 @@ test('StreakCalculator.summarizeHabitsForPeriod computes done/missed counts and 
   };
 
   const checkins: HabitCheckin[] = [
-    { habitId: 1, dayIndex: start, done: true, updatedAt: 1 },
-    { habitId: 1, dayIndex: start + 1, done: true, updatedAt: 1 },
-    { habitId: 2, dayIndex: start, done: true, updatedAt: 1 },
-    { habitId: 2, dayIndex: start + 1, done: true, updatedAt: 1 },
-    { habitId: 2, dayIndex: start + 2, done: true, updatedAt: 1 },
-    { habitId: 2, dayIndex: start + 3, done: true, updatedAt: 1 },
-    { habitId: 3, dayIndex: start, done: true, updatedAt: 1 },
-    { habitId: 3, dayIndex: start + 1, done: true, updatedAt: 1 },
-    { habitId: 3, dayIndex: start + 2, done: true, updatedAt: 1 },
-    { habitId: 3, dayIndex: start + 3, done: true, updatedAt: 1 },
+    { habitId: 'h-1', dayIndex: start, done: true, updatedAt: 1 },
+    { habitId: 'h-1', dayIndex: start + 1, done: true, updatedAt: 1 },
+    { habitId: 'h-2', dayIndex: start, done: true, updatedAt: 1 },
+    { habitId: 'h-2', dayIndex: start + 1, done: true, updatedAt: 1 },
+    { habitId: 'h-2', dayIndex: start + 2, done: true, updatedAt: 1 },
+    { habitId: 'h-2', dayIndex: start + 3, done: true, updatedAt: 1 },
+    { habitId: 'h-3', dayIndex: start, done: true, updatedAt: 1 },
+    { habitId: 'h-3', dayIndex: start + 1, done: true, updatedAt: 1 },
+    { habitId: 'h-3', dayIndex: start + 2, done: true, updatedAt: 1 },
+    { habitId: 'h-3', dayIndex: start + 3, done: true, updatedAt: 1 },
   ];
 
   const rows = StreakCalculator.summarizeHabitsForPeriod([h1, h2, h3], checkins, 30, today);
   assert.deepEqual(
     rows.map((r) => r.habit.id),
-    [2, 1, 3]
+    ['h-2', 'h-1', 'h-3']
   );
   assert.equal(rows[0].completedDays, 4);
   assert.equal(rows[0].missedDays, 0);
@@ -312,7 +312,7 @@ test('TaskAnalytics aggregates weekly completed tasks accurately and handles emp
 
   const tasks: Task[] = [
     {
-      id: 1,
+      id: 't-1',
       title: 'Done this week',
       note: '',
       dueDay: today,
@@ -325,7 +325,7 @@ test('TaskAnalytics aggregates weekly completed tasks accurately and handles emp
       updatedAt: tsThisWeek,
     },
     {
-      id: 2,
+      id: 't-2',
       title: 'Done last week (edited this week)',
       note: 'Updated note later',
       dueDay: null,
@@ -338,7 +338,7 @@ test('TaskAnalytics aggregates weekly completed tasks accurately and handles emp
       updatedAt: tsThisWeek, // edited this week, MUST still count in last week!
     },
     {
-      id: 3,
+      id: 't-3',
       title: 'Pending task',
       note: '',
       dueDay: today,
@@ -351,7 +351,7 @@ test('TaskAnalytics aggregates weekly completed tasks accurately and handles emp
       updatedAt: tsThisWeek,
     },
     {
-      id: 4,
+      id: 't-4',
       title: 'Deleted done task',
       note: '',
       dueDay: today,
@@ -364,7 +364,7 @@ test('TaskAnalytics aggregates weekly completed tasks accurately and handles emp
       updatedAt: tsThisWeek,
     },
     {
-      id: 5,
+      id: 't-5',
       title: 'Too old done task',
       note: '',
       dueDay: null,
@@ -377,7 +377,7 @@ test('TaskAnalytics aggregates weekly completed tasks accurately and handles emp
       updatedAt: tsTooOld,
     },
     {
-      id: 6,
+      id: 't-6',
       title: 'Not done task',
       note: '',
       dueDay: today,
@@ -390,7 +390,7 @@ test('TaskAnalytics aggregates weekly completed tasks accurately and handles emp
       updatedAt: tsThisWeek,
     },
     {
-      id: 7,
+      id: 't-7',
       title: 'Archived goal',
       note: '',
       dueDay: null,
@@ -420,7 +420,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
 
   const habits: Habit[] = [
     {
-      id: 3,
+      id: 'h-3',
       name: 'Active Friday B',
       color: '#3B82F6',
       weekdays: fridayBit,
@@ -431,7 +431,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
       updatedAt: 1,
     },
     {
-      id: 1,
+      id: 'h-1',
       name: 'Active Friday A',
       color: '#22C55E',
       weekdays: fridayBit | mondayBit,
@@ -442,7 +442,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
       updatedAt: 1,
     },
     {
-      id: 2,
+      id: 'h-2',
       name: 'Archived Friday',
       color: '#F59E0B',
       weekdays: fridayBit,
@@ -453,7 +453,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
       updatedAt: 500,
     },
     {
-      id: 4,
+      id: 'h-4',
       name: 'Future start',
       color: '#F43F5E',
       weekdays: fridayBit,
@@ -464,7 +464,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
       updatedAt: 1,
     },
     {
-      id: 5,
+      id: 'h-5',
       name: 'Monday only',
       color: '#A855F7',
       weekdays: mondayBit,
@@ -479,12 +479,12 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
   const scheduled = TodayBoard.getScheduledHabits(habits, today);
   assert.deepEqual(
     scheduled.map((h) => h.id),
-    [1, 3]
+    ['h-1', 'h-3']
   );
 
   const tasks: Task[] = [
     {
-      id: 5,
+      id: 't-05',
       title: 'Future',
       note: 'Call dentist',
       dueDay: today + 2,
@@ -497,7 +497,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
       updatedAt: 1,
     },
     {
-      id: 4,
+      id: 't-04',
       title: 'No date',
       note: 'Read spec',
       dueDay: null,
@@ -510,7 +510,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
       updatedAt: 1,
     },
     {
-      id: 3,
+      id: 't-03',
       title: 'Today B',
       note: '',
       dueDay: today,
@@ -523,7 +523,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
       updatedAt: 1,
     },
     {
-      id: 1,
+      id: 't-01',
       title: 'Today A',
       note: 'Dentist receipt',
       dueDay: today,
@@ -536,7 +536,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
       updatedAt: 1,
     },
     {
-      id: 6,
+      id: 't-06',
       title: 'Overdue newer',
       note: '',
       dueDay: today - 1,
@@ -549,7 +549,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
       updatedAt: 1,
     },
     {
-      id: 2,
+      id: 't-02',
       title: 'Overdue older',
       note: '',
       dueDay: today - 5,
@@ -562,7 +562,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
       updatedAt: 1,
     },
     {
-      id: 7,
+      id: 't-07',
       title: 'Done overdue',
       note: '',
       dueDay: today - 3,
@@ -575,7 +575,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
       updatedAt: 10,
     },
     {
-      id: 8,
+      id: 't-08',
       title: 'Deleted today',
       note: 'Dentist',
       dueDay: today,
@@ -588,7 +588,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
       updatedAt: 100,
     },
     {
-      id: 9,
+      id: 't-09',
       title: 'Missed deadline',
       note: 'Too late',
       dueDay: today - 2,
@@ -601,7 +601,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
       updatedAt: 20,
     },
     {
-      id: 10,
+      id: 't-10',
       title: 'Archived goal',
       note: 'Not relevant',
       dueDay: null,
@@ -618,15 +618,15 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
   const partition = TodayBoard.getTodayAndOverdueTasks(tasks, today);
   assert.deepEqual(
     partition.overdue.map((t) => t.id),
-    [2, 6]
+    ['t-02', 't-06']
   );
   assert.deepEqual(
     partition.dueToday.map((t) => t.id),
-    [1, 3]
+    ['t-01', 't-03']
   );
   assert.deepEqual(
     TodayBoard.getNoDateTasks(tasks).map((t) => t.id),
-    [4]
+    ['t-04']
   );
   assert.equal(TodayBoard.suggestNextOccurrenceDueDay(tasks[1], today), null);
   assert.equal(TodayBoard.suggestNextOccurrenceDueDay(tasks[3], today), today + 1);
@@ -636,53 +636,53 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
   // Filter modes + search query across title & notes + deleted exclusion
   assert.deepEqual(
     TodayBoard.filterTasks(tasks, today, 'all').map((t) => t.id),
-    [2, 6, 1, 3, 5, 4]
+    ['t-02', 't-06', 't-01', 't-03', 't-05', 't-04']
   );
   assert.deepEqual(
     TodayBoard.filterTasks(tasks, today, 'today').map((t) => t.id),
-    [1, 3]
+    ['t-01', 't-03']
   );
   assert.deepEqual(
     TodayBoard.filterTasks(tasks, today, 'overdue').map((t) => t.id),
-    [2, 6]
+    ['t-02', 't-06']
   );
   assert.deepEqual(
     TodayBoard.filterTasks(tasks, today, 'nodate').map((t) => t.id),
-    [4]
+    ['t-04']
   );
   assert.deepEqual(
     TodayBoard.filterTasks(tasks, today, 'completed').map((t) => t.id),
-    [7]
+    ['t-07']
   );
   assert.deepEqual(
     TodayBoard.filterTasks(tasks, today, 'not_done').map((t) => t.id),
-    [9]
+    ['t-09']
   );
   assert.deepEqual(
     TodayBoard.filterTasks(tasks, today, 'archived').map((t) => t.id),
-    [10]
+    ['t-10']
   );
   assert.deepEqual(
     TodayBoard.filterTasks(tasks, today, 'all', '  DENTIST  ').map((t) => t.id),
-    [1, 5]
+    ['t-01', 't-05']
   );
   assert.deepEqual(
     TodayBoard.filterTasks(tasks, today, 'today', 'receipt').map((t) => t.id),
-    [1]
+    ['t-01']
   );
 
   // TaskSortMode options (due_asc, due_desc, newest, title)
   assert.deepEqual(
     TodayBoard.filterTasks(tasks, today, 'all', '', 'due_asc').map((t) => t.id),
-    [2, 6, 1, 3, 5, 4]
+    ['t-02', 't-06', 't-01', 't-03', 't-05', 't-04']
   );
   assert.deepEqual(
     TodayBoard.filterTasks(tasks, today, 'all', '', 'due_desc').map((t) => t.id),
-    [5, 1, 3, 6, 2, 4]
+    ['t-05', 't-01', 't-03', 't-06', 't-02', 't-04']
   );
   assert.deepEqual(
     TodayBoard.filterTasks(tasks, today, 'all', '', 'newest').map((t) => t.id),
-    [6, 5, 4, 3, 2, 1]
+    ['t-06', 't-05', 't-04', 't-03', 't-02', 't-01']
   );
   assert.deepEqual(
     TodayBoard.filterTasks(tasks, today, 'all', '', 'title').map((t) => t.title),
@@ -850,7 +850,7 @@ test('DateRangeResolver resolves all 17 presets and DayCellClassifier assigns se
     snapshot: {
       habits: [
         {
-          id: 1,
+          id: 'h-1',
           name: 'H',
           color: '#3B82F6',
           weekdays: 127,
@@ -885,7 +885,7 @@ test('TaskAnalytics range helpers count and bucket tasks across weekly, monthly,
   const end = CivilCalendar.fromLocalDate(2026, 6, 30);
   const tasks: Task[] = [
     {
-      id: 1,
+      id: 't-1',
       title: 'Jan task',
       note: '',
       dueDay: null,
@@ -898,7 +898,7 @@ test('TaskAnalytics range helpers count and bucket tasks across weekly, monthly,
       updatedAt: 1,
     },
     {
-      id: 2,
+      id: 't-2',
       title: 'Jun task',
       note: '',
       dueDay: null,
@@ -911,7 +911,7 @@ test('TaskAnalytics range helpers count and bucket tasks across weekly, monthly,
       updatedAt: 1,
     },
     {
-      id: 3,
+      id: 't-3',
       title: 'Deleted task',
       note: '',
       dueDay: null,
@@ -924,7 +924,7 @@ test('TaskAnalytics range helpers count and bucket tasks across weekly, monthly,
       updatedAt: 1,
     },
     {
-      id: 4,
+      id: 't-4',
       title: 'Not done task',
       note: '',
       dueDay: CivilCalendar.fromLocalDate(2026, 3, 10),
@@ -937,7 +937,7 @@ test('TaskAnalytics range helpers count and bucket tasks across weekly, monthly,
       updatedAt: 1,
     },
     {
-      id: 5,
+      id: 't-5',
       title: 'Archived goal',
       note: '',
       dueDay: null,
@@ -971,37 +971,18 @@ test('TaskAnalytics range helpers count and bucket tasks across weekly, monthly,
   );
 });
 
-test('HabitAppearance normalizes hex, encodes icons/emojis, computes contrast, and round-trips through SnapshotCodec', () => {
+test('HabitAppearance normalizes hex, extracts Unicode emojis, computes contrast, and round-trips through SnapshotCodec', () => {
   assert.equal(HabitAppearance.normalizeHex(' 3af '), '#33AAFF');
   assert.equal(HabitAppearance.normalizeHex('#ff5733'), '#FF5733');
   assert.equal(HabitAppearance.normalizeHex('not-hex'), null);
 
-  assert.equal(HabitAppearance.format('#ff5733', { kind: 'none' }), '#FF5733');
-  assert.equal(
-    HabitAppearance.format('#14b8a6', { kind: 'icon', id: 'dumbbell' }),
-    '#14B8A6|icon:dumbbell'
-  );
-  assert.equal(
-    HabitAppearance.format('#22c55e', { kind: 'emoji', value: '💪' }),
-    '#22C55E|emoji:💪'
-  );
-
-  assert.deepEqual(HabitAppearance.parse('#FF5733'), {
-    color: '#FF5733',
-    badge: { kind: 'none' },
-  });
-  assert.deepEqual(HabitAppearance.parse('#14B8A6|icon:dumbbell'), {
-    color: '#14B8A6',
-    badge: { kind: 'icon', id: 'dumbbell' },
-  });
-  assert.deepEqual(HabitAppearance.parse('#22C55E|emoji:💪'), {
-    color: '#22C55E',
-    badge: { kind: 'emoji', value: '💪' },
-  });
-  assert.deepEqual(HabitAppearance.parse('#3B82F6|icon:unknown_id'), {
-    color: '#3B82F6',
-    badge: { kind: 'none' },
-  });
+  assert.equal(HabitAppearance.extractEmojiInput('💪'), '💪');
+  assert.equal(HabitAppearance.extractEmojiInput('🏃‍♀️'), '🏃‍♀️');
+  assert.equal(HabitAppearance.extractEmojiInput('👨‍💻'), '👨‍💻');
+  assert.equal(HabitAppearance.extractEmojiInput('🇺🇸'), '🇺🇸');
+  assert.equal(HabitAppearance.extractEmojiInput('1️⃣'), '1️⃣');
+  assert.equal(HabitAppearance.extractEmojiInput('💧🔥'), '🔥');
+  assert.equal(HabitAppearance.extractEmojiInput('not-emoji'), null);
 
   assert.equal(HabitAppearance.getContrastTextColor('#FFFFFF'), '#0A0B0E');
   assert.equal(HabitAppearance.getContrastTextColor('#FACC15'), '#0A0B0E');
@@ -1011,9 +992,10 @@ test('HabitAppearance normalizes hex, encodes icons/emojis, computes contrast, a
   const packed = SnapshotCodec.pack({
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Gym',
-        color: '#FF5733|icon:dumbbell',
+        color: '#ff5733',
+        badge: { kind: 'icon', id: 'dumbbell' },
         weekdays: 127,
         weeklyTarget: null,
         startDay: day,
@@ -1022,9 +1004,22 @@ test('HabitAppearance normalizes hex, encodes icons/emojis, computes contrast, a
         updatedAt: 100,
       },
       {
-        id: 2,
+        id: 'h-2',
         name: 'Hydrate',
-        color: '#06B6D4|emoji:💧',
+        color: '#06B6D4',
+        badge: { kind: 'emoji', value: '🏃‍♀️' },
+        weekdays: 127,
+        weeklyTarget: null,
+        startDay: day,
+        archivedAt: null,
+        createdAt: 100,
+        updatedAt: 100,
+      },
+      {
+        id: 'h-3',
+        name: 'Plain',
+        color: '#22c55e',
+        badge: { kind: 'none' },
         weekdays: 127,
         weeklyTarget: null,
         startDay: day,
@@ -1038,8 +1033,12 @@ test('HabitAppearance normalizes hex, encodes icons/emojis, computes contrast, a
     tasks: [],
   });
   const unpacked = SnapshotCodec.unpack(packed);
-  assert.equal(unpacked.habits[0].color, '#FF5733|icon:dumbbell');
-  assert.equal(unpacked.habits[1].color, '#06B6D4|emoji:💧');
+  assert.equal(unpacked.habits[0].color, '#FF5733');
+  assert.deepEqual(unpacked.habits[0].badge, { kind: 'icon', id: 'dumbbell' });
+  assert.equal(unpacked.habits[1].color, '#06B6D4');
+  assert.deepEqual(unpacked.habits[1].badge, { kind: 'emoji', value: '🏃‍♀️' });
+  assert.equal(unpacked.habits[2].color, '#22C55E');
+  assert.equal('badge' in unpacked.habits[2], false);
 });
 
 test('TaskAnalytics summarizes outcomes (excluding Archived from rate), on-time pace, goals, repeatable tasks, and per-day tasks', () => {
@@ -1052,7 +1051,7 @@ test('TaskAnalytics summarizes outcomes (excluding Archived from rate), on-time 
   const tasks: Task[] = [
     // Done on time (completedDay <= dueDay), repeatable
     {
-      id: 1,
+      id: 't-1',
       title: 'Pay rent',
       note: '',
       dueDay: day2,
@@ -1066,7 +1065,7 @@ test('TaskAnalytics summarizes outcomes (excluding Archived from rate), on-time 
     },
     // Done late (completedDay > dueDay)
     {
-      id: 2,
+      id: 't-2',
       title: 'Submit report',
       note: 'Late',
       dueDay: day1,
@@ -1080,7 +1079,7 @@ test('TaskAnalytics summarizes outcomes (excluding Archived from rate), on-time 
     },
     // Done dateless goal, repeatable
     {
-      id: 3,
+      id: 't-3',
       title: 'Read book',
       note: '',
       dueDay: null,
@@ -1094,7 +1093,7 @@ test('TaskAnalytics summarizes outcomes (excluding Archived from rate), on-time 
     },
     // Not Done (dated day2) -> reduces completionRate
     {
-      id: 4,
+      id: 't-4',
       title: 'Attend live call',
       note: 'Missed',
       dueDay: day2,
@@ -1108,7 +1107,7 @@ test('TaskAnalytics summarizes outcomes (excluding Archived from rate), on-time 
     },
     // Archived dateless goal (day3) -> MUST NOT penalize completionRate
     {
-      id: 5,
+      id: 't-5',
       title: 'Old side goal',
       note: 'Irrelevant',
       dueDay: null,
@@ -1122,7 +1121,7 @@ test('TaskAnalytics summarizes outcomes (excluding Archived from rate), on-time 
     },
     // Open dateless goal
     {
-      id: 6,
+      id: 't-6',
       title: 'Learn piano',
       note: '',
       dueDay: null,
@@ -1136,7 +1135,7 @@ test('TaskAnalytics summarizes outcomes (excluding Archived from rate), on-time 
     },
     // Open dated task on day2
     {
-      id: 7,
+      id: 't-7',
       title: 'Open due day2',
       note: '',
       dueDay: day2,
@@ -1150,7 +1149,7 @@ test('TaskAnalytics summarizes outcomes (excluding Archived from rate), on-time 
     },
     // Deleted task -> ignored everywhere
     {
-      id: 8,
+      id: 't-8',
       title: 'Deleted',
       note: '',
       dueDay: day2,
@@ -1188,11 +1187,11 @@ test('TaskAnalytics summarizes outcomes (excluding Archived from rate), on-time 
   const day2Breakdown = TaskAnalytics.tasksForDay(tasks, day2, 'UTC');
   assert.deepEqual(
     day2Breakdown.done.map((t) => t.id),
-    [2, 3]
+    ['t-2', 't-3']
   );
   assert.deepEqual(
     day2Breakdown.notDone.map((t) => t.id),
-    [4]
+    ['t-4']
   );
   assert.deepEqual(
     day2Breakdown.archived.map((t) => t.id),
@@ -1200,13 +1199,13 @@ test('TaskAnalytics summarizes outcomes (excluding Archived from rate), on-time 
   );
   assert.deepEqual(
     day2Breakdown.dueOpen.map((t) => t.id),
-    [7]
+    ['t-7']
   );
 
   const day3Breakdown = TaskAnalytics.tasksForDay(tasks, day3, 'UTC');
   assert.deepEqual(
     day3Breakdown.archived.map((t) => t.id),
-    [5]
+    ['t-5']
   );
 });
 
@@ -1220,7 +1219,7 @@ test('ChartsAnalytics computes adaptive habit trend buckets and weekday stats fo
   const weekdays = (1 << 0) | (1 << 2) | (1 << 4);
   const habits: Habit[] = [
     {
-      id: 1,
+      id: 'h-1',
       name: 'Run',
       color: '#3B82F6',
       weekdays,
@@ -1235,10 +1234,10 @@ test('ChartsAnalytics computes adaptive habit trend buckets and weekday stats fo
   // Week 1 scheduled days after tue1: Wed (mon1+2, done), Fri (mon1+4, missed) -> 1/2 = 0.5
   // Week 2 scheduled days: Mon (mon1+7, done), Wed (mon1+9, done), Fri (mon1+11, done) -> 3/3 = 1.0
   const checkins: HabitCheckin[] = [
-    { habitId: 1, dayIndex: mon1 + 2, done: true, updatedAt: 10 },
-    { habitId: 1, dayIndex: mon1 + 7, done: true, updatedAt: 10 },
-    { habitId: 1, dayIndex: mon1 + 9, done: true, updatedAt: 10 },
-    { habitId: 1, dayIndex: mon1 + 11, done: true, updatedAt: 10 },
+    { habitId: 'h-1', dayIndex: mon1 + 2, done: true, updatedAt: 10 },
+    { habitId: 'h-1', dayIndex: mon1 + 7, done: true, updatedAt: 10 },
+    { habitId: 'h-1', dayIndex: mon1 + 9, done: true, updatedAt: 10 },
+    { habitId: 'h-1', dayIndex: mon1 + 11, done: true, updatedAt: 10 },
   ];
 
   // Daily buckets when range <= maxBuckets
@@ -1279,7 +1278,7 @@ test('ChartsAnalytics computes adaptive habit trend buckets and weekday stats fo
   // Weekday task stats (ignores open, archived, and deleted tasks)
   const tasks: Task[] = [
     {
-      id: 1,
+      id: 't-1',
       title: 'Done Mon',
       note: '',
       dueDay: mon1,
@@ -1292,7 +1291,7 @@ test('ChartsAnalytics computes adaptive habit trend buckets and weekday stats fo
       updatedAt: 1,
     },
     {
-      id: 2,
+      id: 't-2',
       title: 'Not done Mon',
       note: '',
       dueDay: mon1 + 7,
@@ -1305,7 +1304,7 @@ test('ChartsAnalytics computes adaptive habit trend buckets and weekday stats fo
       updatedAt: 1,
     },
     {
-      id: 3,
+      id: 't-3',
       title: 'Archived Tue',
       note: '',
       dueDay: tue1,
@@ -1318,7 +1317,7 @@ test('ChartsAnalytics computes adaptive habit trend buckets and weekday stats fo
       updatedAt: Date.UTC(2026, 10, 3, 12, 0, 0),
     },
     {
-      id: 4,
+      id: 't-4',
       title: 'Deleted Mon',
       note: '',
       dueDay: mon1,
@@ -1347,7 +1346,7 @@ test('Flexible weekly target habits work across TodayBoard, StreakCalculator, Da
   const w3Mon = w1Mon + 14;
 
   const flexHabit: Habit = {
-    id: 10,
+    id: 'h-10',
     name: 'Gym 3x/wk',
     color: '#22C55E',
     weekdays: 127,
@@ -1363,15 +1362,15 @@ test('Flexible weekly target habits work across TodayBoard, StreakCalculator, Da
   // Week 2 (target 3): missed week (only Mon) -> 1/3 failed!
   // Week 3 (target 3): Mon & Wed done, evaluating on Fri (3 days left incl Fri..Sun -> 2 done + 2 future >= 3, still achievable!)
   const checkins: HabitCheckin[] = [
-    { habitId: 10, dayIndex: w0Sat, done: true, updatedAt: 1 },
-    { habitId: 10, dayIndex: w0Sat + 1, done: true, updatedAt: 1 },
-    { habitId: 10, dayIndex: w1Mon, done: true, updatedAt: 1 },
-    { habitId: 10, dayIndex: w1Mon + 1, done: true, updatedAt: 1 },
-    { habitId: 10, dayIndex: w1Mon + 2, done: true, updatedAt: 1 },
-    { habitId: 10, dayIndex: w1Mon + 4, done: true, updatedAt: 1 },
-    { habitId: 10, dayIndex: w2Mon, done: true, updatedAt: 1 },
-    { habitId: 10, dayIndex: w3Mon, done: true, updatedAt: 1 },
-    { habitId: 10, dayIndex: w3Mon + 2, done: true, updatedAt: 1 },
+    { habitId: 'h-10', dayIndex: w0Sat, done: true, updatedAt: 1 },
+    { habitId: 'h-10', dayIndex: w0Sat + 1, done: true, updatedAt: 1 },
+    { habitId: 'h-10', dayIndex: w1Mon, done: true, updatedAt: 1 },
+    { habitId: 'h-10', dayIndex: w1Mon + 1, done: true, updatedAt: 1 },
+    { habitId: 'h-10', dayIndex: w1Mon + 2, done: true, updatedAt: 1 },
+    { habitId: 'h-10', dayIndex: w1Mon + 4, done: true, updatedAt: 1 },
+    { habitId: 'h-10', dayIndex: w2Mon, done: true, updatedAt: 1 },
+    { habitId: 'h-10', dayIndex: w3Mon, done: true, updatedAt: 1 },
+    { habitId: 'h-10', dayIndex: w3Mon + 2, done: true, updatedAt: 1 },
   ];
 
   // 1. StreakCalculator: Week 0 + Week 1 -> longest streak 2w; Week 2 failed; Week 3 pending on Fri -> currentStreak 0w
@@ -1384,8 +1383,8 @@ test('Flexible weekly target habits work across TodayBoard, StreakCalculator, Da
   // If Week 2 had been completed (add Wed + Fri), Week 3 still achievable on Fri -> currentStreak preserves 3w!
   const w3ThuBeforeComplete: HabitCheckin[] = [
     ...checkins,
-    { habitId: 10, dayIndex: w2Mon + 2, done: true, updatedAt: 2 },
-    { habitId: 10, dayIndex: w2Mon + 4, done: true, updatedAt: 2 },
+    { habitId: 'h-10', dayIndex: w2Mon + 2, done: true, updatedAt: 2 },
+    { habitId: 'h-10', dayIndex: w2Mon + 4, done: true, updatedAt: 2 },
   ];
   const preservedStreak = StreakCalculator.calculate(
     flexHabit,
@@ -1411,7 +1410,7 @@ test('Flexible weekly target habits work across TodayBoard, StreakCalculator, Da
   // Complete W3 on Fri -> currentStreak becomes 4w immediately!
   const withW3Done: HabitCheckin[] = [
     ...w3ThuBeforeComplete,
-    { habitId: 10, dayIndex: w3Fri, done: true, updatedAt: 3 },
+    { habitId: 'h-10', dayIndex: w3Fri, done: true, updatedAt: 3 },
   ];
   const active4w = StreakCalculator.calculate(flexHabit, withW3Done, w0Sat, w3Fri, true);
   assert.equal(active4w.currentStreak, 4);
@@ -1482,7 +1481,7 @@ test('Flexible weekly habits with selected weekdays restrict TodayBoard & defici
 
   // 3x/week planned on Mon–Fri (0b0011111)
   const weekdayFlexHabit: Habit = {
-    id: 21,
+    id: 'h-21',
     name: 'Workday Focus 3x/wk',
     color: '#3B82F6',
     weekdays: 0b0011111,
@@ -1499,12 +1498,12 @@ test('Flexible weekly habits with selected weekdays restrict TodayBoard & defici
   // Week 1: Mon + Sat (off-schedule!) done -> 2/3 toward quota (1 remaining miss goes to Fri)
   // Week 2: Mon + Wed done -> 2/3, evaluating on Thu (Fri still ahead) -> pending streak preserved!
   const checkins: HabitCheckin[] = [
-    { habitId: 21, dayIndex: w0Thu, done: true, updatedAt: 1 },
-    { habitId: 21, dayIndex: w0Fri, done: true, updatedAt: 1 },
-    { habitId: 21, dayIndex: w1Mon, done: true, updatedAt: 1 },
-    { habitId: 21, dayIndex: w1Sat, done: true, updatedAt: 1 }, // off-schedule Saturday counts toward quota
-    { habitId: 21, dayIndex: w2Mon, done: true, updatedAt: 1 },
-    { habitId: 21, dayIndex: w2Mon + 2, done: true, updatedAt: 1 },
+    { habitId: 'h-21', dayIndex: w0Thu, done: true, updatedAt: 1 },
+    { habitId: 'h-21', dayIndex: w0Fri, done: true, updatedAt: 1 },
+    { habitId: 'h-21', dayIndex: w1Mon, done: true, updatedAt: 1 },
+    { habitId: 'h-21', dayIndex: w1Sat, done: true, updatedAt: 1 }, // off-schedule Saturday counts toward quota
+    { habitId: 'h-21', dayIndex: w2Mon, done: true, updatedAt: 1 },
+    { habitId: 'h-21', dayIndex: w2Mon + 2, done: true, updatedAt: 1 },
   ];
 
   // 1. Week 0 weekly progress clamped to 2 eligible days
@@ -1580,7 +1579,7 @@ test('Flexible weekly habits with selected weekdays restrict TodayBoard & defici
   // Completing Week 1 with Sunday off-schedule too passes Week 1 (3/3 -> 2w streak)
   const rescuedW1Checkins: HabitCheckin[] = [
     ...checkins,
-    { habitId: 21, dayIndex: w1Sun, done: true, updatedAt: 2 },
+    { habitId: 'h-21', dayIndex: w1Sun, done: true, updatedAt: 2 },
   ];
   const w1Rescued = StreakCalculator.calculate(
     weekdayFlexHabit,
@@ -1596,8 +1595,8 @@ test('Flexible weekly habits with selected weekdays restrict TodayBoard & defici
   // Over-completion (Mon + Tue + Fri + Sat = 4 in W1) caps completionRate at 1.0 (3/3)
   const overDoneCheckins: HabitCheckin[] = [
     ...checkins,
-    { habitId: 21, dayIndex: w1Tue, done: true, updatedAt: 2 },
-    { habitId: 21, dayIndex: w1Fri, done: true, updatedAt: 2 },
+    { habitId: 'h-21', dayIndex: w1Tue, done: true, updatedAt: 2 },
+    { habitId: 'h-21', dayIndex: w1Fri, done: true, updatedAt: 2 },
   ];
   const overMetrics = StreakCalculator.calculate(
     weekdayFlexHabit,
@@ -1634,7 +1633,7 @@ test('Flexible weekly habits with selected weekdays restrict TodayBoard & defici
 
   const w2SatRescued = StreakCalculator.calculate(
     weekdayFlexHabit,
-    [...overDoneCheckins, { habitId: 21, dayIndex: w2Sat, done: true, updatedAt: 3 }],
+    [...overDoneCheckins, { habitId: 'h-21', dayIndex: w2Sat, done: true, updatedAt: 3 }],
     w0Thu,
     w2Sat,
     true
@@ -1658,7 +1657,7 @@ test('HabitSchedule and versioned schedules work across Fixed<->Flex cross-week 
 
   // 1. Cross-week Fixed (Mon/Wed/Fri) -> Flex (2x/week Mon-Sun starting w2Mon)
   const fixedToFlexHabit: Habit = {
-    id: 30,
+    id: 'h-30',
     name: 'Switch to Flex',
     color: '#3B82F6',
     weekdays: 0b1111111,
@@ -1679,10 +1678,10 @@ test('HabitSchedule and versioned schedules work across Fixed<->Flex cross-week 
   // Week 1: Mon, Wed, Fri all completed (3/3 fixed)
   // Week 2: Tue completed (1/2 flex), Thu missed/pending -> evaluated on Wed (Tue done, Thu..Sun remaining)
   const c1: HabitCheckin[] = [
-    { habitId: 30, dayIndex: w1Mon, done: true, updatedAt: 1 },
-    { habitId: 30, dayIndex: w1Wed, done: true, updatedAt: 1 },
-    { habitId: 30, dayIndex: w1Fri, done: true, updatedAt: 1 },
-    { habitId: 30, dayIndex: w2Tue, done: true, updatedAt: 1 },
+    { habitId: 'h-30', dayIndex: w1Mon, done: true, updatedAt: 1 },
+    { habitId: 'h-30', dayIndex: w1Wed, done: true, updatedAt: 1 },
+    { habitId: 'h-30', dayIndex: w1Fri, done: true, updatedAt: 1 },
+    { habitId: 'h-30', dayIndex: w2Tue, done: true, updatedAt: 1 },
   ];
 
   // StreakCalculator preserves 1w from completed fixed Week 1 while Week 2 is pending!
@@ -1693,7 +1692,7 @@ test('HabitSchedule and versioned schedules work across Fixed<->Flex cross-week 
   // Complete 2nd flex day in Week 2 (Thu) -> streak becomes 2w, completionRate = (3+2)/(3+2) = 1.0
   const c1Done: HabitCheckin[] = [
     ...c1,
-    { habitId: 30, dayIndex: w2Mon + 3, done: true, updatedAt: 2 },
+    { habitId: 'h-30', dayIndex: w2Mon + 3, done: true, updatedAt: 2 },
   ];
   const metricsDoneW2 = StreakCalculator.calculate(fixedToFlexHabit, c1Done, w1Mon, w2Sun, false);
   assert.equal(metricsDoneW2.currentStreak, 2);
@@ -1725,7 +1724,7 @@ test('HabitSchedule and versioned schedules work across Fixed<->Flex cross-week 
   // 2. Mid-week split: Mon-Wed Fixed (Mon & Wed), switching on Thu to Flex 3x/week!
   // Mon & Wed were completed (donePriorInWeek = 2), so Thu..Sun only needs 1 more!
   const midWeekSplit: Habit = {
-    id: 31,
+    id: 'h-31',
     name: 'Midweek Switch',
     color: '#22C55E',
     weekdays: 0b1111111,
@@ -1741,8 +1740,8 @@ test('HabitSchedule and versioned schedules work across Fixed<->Flex cross-week 
   };
 
   const cMid: HabitCheckin[] = [
-    { habitId: 31, dayIndex: w1Mon, done: true, updatedAt: 1 },
-    { habitId: 31, dayIndex: w1Wed, done: true, updatedAt: 1 },
+    { habitId: 'h-31', dayIndex: w1Mon, done: true, updatedAt: 1 },
+    { habitId: 'h-31', dayIndex: w1Wed, done: true, updatedAt: 1 },
   ];
 
   // On Sunday (last day of Week 1), 2 done Mon-Wed -> 1 remaining needed -> mustDoToday = true!
@@ -1755,7 +1754,7 @@ test('HabitSchedule and versioned schedules work across Fixed<->Flex cross-week 
   assert.equal(sunFlexStatus.mustDoToday, true);
 
   // If completed on Thu, Fri is already satisfied (3/3) and hidden from TodayBoard
-  const cMidDone = [...cMid, { habitId: 31, dayIndex: w1Thu, done: true, updatedAt: 2 }];
+  const cMidDone = [...cMid, { habitId: 'h-31', dayIndex: w1Thu, done: true, updatedAt: 2 }];
   assert.equal(TodayBoard.getScheduledHabits([midWeekSplit], w1Fri, cMidDone).length, 0);
   const wkProg = StreakCalculator.calculateWeeklyProgress(midWeekSplit, cMidDone, w1Fri);
   assert.equal(wkProg.completedDays, 3);
@@ -1764,7 +1763,7 @@ test('HabitSchedule and versioned schedules work across Fixed<->Flex cross-week 
 
   // 3. Flex -> Fixed: Week 1 Flex 2x/wk passed (Mon, Thu), Week 2 Fixed Mon/Wed/Fri
   const flexToFixed: Habit = {
-    id: 32,
+    id: 'h-32',
     name: 'Flex to Fixed',
     color: '#A855F7',
     weekdays: (1 << 0) | (1 << 2) | (1 << 4),
@@ -1779,9 +1778,9 @@ test('HabitSchedule and versioned schedules work across Fixed<->Flex cross-week 
     ],
   };
   const cFlexToFixed: HabitCheckin[] = [
-    { habitId: 32, dayIndex: w1Mon, done: true, updatedAt: 1 },
-    { habitId: 32, dayIndex: w1Thu, done: true, updatedAt: 1 },
-    { habitId: 32, dayIndex: w2Mon, done: true, updatedAt: 1 },
+    { habitId: 'h-32', dayIndex: w1Mon, done: true, updatedAt: 1 },
+    { habitId: 'h-32', dayIndex: w1Thu, done: true, updatedAt: 1 },
+    { habitId: 'h-32', dayIndex: w2Mon, done: true, updatedAt: 1 },
   ];
   // Current streak is measured in 'days' (latest schedule is Fixed), carrying 2 done from passed Flex Week 1 + Mon Week 2 = 3d!
   const mFlexToFixed = StreakCalculator.calculate(flexToFixed, cFlexToFixed, w1Mon, w2Wed, true);
@@ -1814,7 +1813,7 @@ test('Measured habits domain helpers, stepped dailyTarget discipline metrics, an
   const w2Wed = w2Mon + 2;
 
   const steppedHabit: Habit = {
-    id: 40,
+    id: 'h-40',
     name: 'Deep Work',
     color: '#3B82F6',
     weekdays: 0b1111111,
@@ -1836,15 +1835,15 @@ test('Measured habits domain helpers, stepped dailyTarget discipline metrics, an
   // W2 Mon: 30 min (done), W2 Tue: 15 min even with stale done=true (15 < 30 -> NOT done!), W2 Wed: legacy done=true without value -> counts as activeTarget (30)
   const checkins: HabitCheckin[] = [
     ...Array.from({ length: 7 }, (_, i) => ({
-      habitId: 40,
+      habitId: 'h-40',
       dayIndex: w1Mon + i,
       done: true,
       value: 15,
       updatedAt: 100 + i,
     })),
-    { habitId: 40, dayIndex: w2Mon, done: true, value: 30, updatedAt: 200 },
-    { habitId: 40, dayIndex: w2Tue, done: true, value: 15, updatedAt: 201 },
-    { habitId: 40, dayIndex: w2Wed, done: true, updatedAt: 202 },
+    { habitId: 'h-40', dayIndex: w2Mon, done: true, value: 30, updatedAt: 200 },
+    { habitId: 'h-40', dayIndex: w2Tue, done: true, value: 15, updatedAt: 201 },
+    { habitId: 'h-40', dayIndex: w2Wed, done: true, updatedAt: 202 },
   ];
 
   assert.equal(HabitSchedule.isCheckinDoneForDay(steppedHabit, checkins[0], w1Mon), true);
@@ -1894,7 +1893,7 @@ test('Measured habits domain helpers, stepped dailyTarget discipline metrics, an
 
   // 3. Flexible weekly measured habit: 3x/wk, 20 pages/day
   const flexMeasured: Habit = {
-    id: 41,
+    id: 'h-41',
     name: 'Read',
     color: '#22C55E',
     weekdays: 0b1111111,
@@ -1907,8 +1906,8 @@ test('Measured habits domain helpers, stepped dailyTarget discipline metrics, an
     updatedAt: 200,
   };
   const flexCheckins: HabitCheckin[] = [
-    { habitId: 41, dayIndex: w2Mon, done: true, value: 20, updatedAt: 1 },
-    { habitId: 41, dayIndex: w2Tue, done: false, value: 12, updatedAt: 2 }, // partial doesn't satisfy quota!
+    { habitId: 'h-41', dayIndex: w2Mon, done: true, value: 20, updatedAt: 1 },
+    { habitId: 'h-41', dayIndex: w2Tue, done: false, value: 12, updatedAt: 2 }, // partial doesn't satisfy quota!
   ];
   const flexStatus = TodayBoard.getFlexibleWeekStatus(flexMeasured, flexCheckins, w2Wed);
   assert.ok(flexStatus);
@@ -1947,7 +1946,7 @@ test('Primary analytics enhancements: previousPeriod, movingAvgRate, perfectDays
   // 2. ChartsAnalytics moving average, perfect days, trend deltas + bonus count, volume achievement
   const mon = CivilCalendar.fromLocalDate(2026, 11, 2); // Monday
   const dailyMeasured: Habit = {
-    id: 50,
+    id: 'h-50',
     name: 'Focus',
     color: '#3B82F6',
     weekdays: 0b1111111,
@@ -1960,7 +1959,7 @@ test('Primary analytics enhancements: previousPeriod, movingAvgRate, perfectDays
     updatedAt: 200,
   };
   const flexHabit: Habit = {
-    id: 51,
+    id: 'h-51',
     name: 'Workout',
     color: '#22C55E',
     weekdays: 0b1111111,
@@ -1975,16 +1974,16 @@ test('Primary analytics enhancements: previousPeriod, movingAvgRate, perfectDays
   // First 5 days: dailyMeasured missed days 0..2, done days 3..4 (and flex done days 0,1,2 -> +1 bonus in week 1)
   // Second 5 days: dailyMeasured done days 5..9 (perfect streak ends at 5)
   const checkins: HabitCheckin[] = [
-    { habitId: 50, dayIndex: mon + 3, done: true, value: 20, updatedAt: 1 },
-    { habitId: 50, dayIndex: mon + 4, done: true, value: 20, updatedAt: 2 },
-    { habitId: 50, dayIndex: mon + 5, done: true, value: 25, updatedAt: 3 },
-    { habitId: 50, dayIndex: mon + 6, done: true, value: 20, updatedAt: 4 },
-    { habitId: 50, dayIndex: mon + 7, done: true, value: 20, updatedAt: 5 },
-    { habitId: 50, dayIndex: mon + 8, done: true, value: 20, updatedAt: 6 },
-    { habitId: 50, dayIndex: mon + 9, done: true, value: 20, updatedAt: 7 },
-    { habitId: 51, dayIndex: mon + 0, done: true, updatedAt: 8 },
-    { habitId: 51, dayIndex: mon + 1, done: true, updatedAt: 9 },
-    { habitId: 51, dayIndex: mon + 2, done: true, updatedAt: 10 }, // +1 bonus over weeklyTarget 2
+    { habitId: 'h-50', dayIndex: mon + 3, done: true, value: 20, updatedAt: 1 },
+    { habitId: 'h-50', dayIndex: mon + 4, done: true, value: 20, updatedAt: 2 },
+    { habitId: 'h-50', dayIndex: mon + 5, done: true, value: 25, updatedAt: 3 },
+    { habitId: 'h-50', dayIndex: mon + 6, done: true, value: 20, updatedAt: 4 },
+    { habitId: 'h-50', dayIndex: mon + 7, done: true, value: 20, updatedAt: 5 },
+    { habitId: 'h-50', dayIndex: mon + 8, done: true, value: 20, updatedAt: 6 },
+    { habitId: 'h-50', dayIndex: mon + 9, done: true, value: 20, updatedAt: 7 },
+    { habitId: 'h-51', dayIndex: mon + 0, done: true, updatedAt: 8 },
+    { habitId: 'h-51', dayIndex: mon + 1, done: true, updatedAt: 9 },
+    { habitId: 'h-51', dayIndex: mon + 2, done: true, updatedAt: 10 }, // +1 bonus over weeklyTarget 2
   ];
 
   const trend = ChartsAnalytics.habitTrendBuckets([dailyMeasured], checkins, mon, mon + 9, 14);
@@ -2012,8 +2011,8 @@ test('Primary analytics enhancements: previousPeriod, movingAvgRate, perfectDays
     mon + 9,
     mon + 9
   );
-  assert.equal(deltas.get(50)?.deltaPct, 60); // first 5d = 40%, second 5d = 100% -> +60%
-  assert.equal(deltas.get(51)?.bonusCount, 1);
+  assert.equal(deltas.get('h-50')?.deltaPct, 60); // first 5d = 40%, second 5d = 100% -> +60%
+  assert.equal(deltas.get('h-51')?.bonusCount, 1);
 
   const vol = ChartsAnalytics.summarizeHabitVolume(dailyMeasured, checkins, mon, mon + 9);
   assert.equal(vol.totalVolume, 145);
@@ -2032,7 +2031,7 @@ test('AdvancedAnalytics computes bounce-back, at-risk, matrix, flex/measured, sc
   const todayDay = w1Sat;
 
   const fixedHabit: Habit = {
-    id: 101,
+    id: 'h-101',
     name: 'Morning Run',
     color: '#3B82F6',
     weekdays: 0b1111111,
@@ -2050,7 +2049,7 @@ test('AdvancedAnalytics computes bounce-back, at-risk, matrix, flex/measured, sc
   };
 
   const flexHabit: Habit = {
-    id: 102,
+    id: 'h-102',
     name: 'Gym',
     color: '#22C55E',
     weekdays: 0b1111111,
@@ -2074,31 +2073,31 @@ test('AdvancedAnalytics computes bounce-back, at-risk, matrix, flex/measured, sc
   //   todayDay (w1Sat): pending (not done yet)
   const checkins: HabitCheckin[] = [
     ...Array.from({ length: 7 }, (_, i) => ({
-      habitId: 101,
+      habitId: 'h-101',
       dayIndex: w0Mon + i,
       done: true,
       value: 3,
       updatedAt: dayMidUtcMs(w0Mon + i, 9), // morning same-day
     })),
-    { habitId: 101, dayIndex: w1Mon, done: true, value: 6, updatedAt: dayMidUtcMs(w1Mon, 8) },
-    { habitId: 101, dayIndex: w1Tue, done: false, value: 2, updatedAt: dayMidUtcMs(w1Tue, 18) },
+    { habitId: 'h-101', dayIndex: w1Mon, done: true, value: 6, updatedAt: dayMidUtcMs(w1Mon, 8) },
+    { habitId: 'h-101', dayIndex: w1Tue, done: false, value: 2, updatedAt: dayMidUtcMs(w1Tue, 18) },
     // Flex habit: w0 done 3 times (bonus 1), w1 done 1 time (so pending in forecast)
-    { habitId: 102, dayIndex: w0Mon + 0, done: true, updatedAt: dayMidUtcMs(w0Mon, 19) }, // same-day evening
-    { habitId: 102, dayIndex: w0Mon + 2, done: true, updatedAt: dayMidUtcMs(w0Mon + 3, 14) }, // retroactive!
-    { habitId: 102, dayIndex: w0Mon + 4, done: true, updatedAt: dayMidUtcMs(w0Mon + 4, 20) },
-    { habitId: 102, dayIndex: w1Tue, done: true, updatedAt: dayMidUtcMs(w1Tue, 19) },
+    { habitId: 'h-102', dayIndex: w0Mon + 0, done: true, updatedAt: dayMidUtcMs(w0Mon, 19) }, // same-day evening
+    { habitId: 'h-102', dayIndex: w0Mon + 2, done: true, updatedAt: dayMidUtcMs(w0Mon + 3, 14) }, // retroactive!
+    { habitId: 'h-102', dayIndex: w0Mon + 4, done: true, updatedAt: dayMidUtcMs(w0Mon + 4, 20) },
+    { habitId: 'h-102', dayIndex: w1Tue, done: true, updatedAt: dayMidUtcMs(w1Tue, 19) },
   ];
 
   const notes: HabitNote[] = [
-    { habitId: 101, dayIndex: w1Mon, text: 'Great #energy after sleep', updatedAt: 1 },
-    { habitId: 101, dayIndex: w1Wed, text: 'Too tired after work', updatedAt: 2 },
-    { habitId: 101, dayIndex: w1Thu, text: 'Still tired knees sore', updatedAt: 3 },
+    { habitId: 'h-101', dayIndex: w1Mon, text: 'Great #energy after sleep', updatedAt: 1 },
+    { habitId: 'h-101', dayIndex: w1Wed, text: 'Too tired after work', updatedAt: 2 },
+    { habitId: 'h-101', dayIndex: w1Thu, text: 'Still tired knees sore', updatedAt: 3 },
   ];
 
   const tasks: Task[] = [
     // Heavy task day on w1Thu (4 tasks due/done)
     {
-      id: 1,
+      id: 't-1',
       title: 'T1',
       note: '',
       dueDay: w1Thu,
@@ -2111,7 +2110,7 @@ test('AdvancedAnalytics computes bounce-back, at-risk, matrix, flex/measured, sc
       deletedAt: null,
     },
     {
-      id: 2,
+      id: 't-2',
       title: 'T2',
       note: '',
       dueDay: w1Thu,
@@ -2124,7 +2123,7 @@ test('AdvancedAnalytics computes bounce-back, at-risk, matrix, flex/measured, sc
       deletedAt: null,
     }, // 1d late
     {
-      id: 3,
+      id: 't-3',
       title: 'T3',
       note: '',
       dueDay: w1Thu,
@@ -2137,7 +2136,7 @@ test('AdvancedAnalytics computes bounce-back, at-risk, matrix, flex/measured, sc
       deletedAt: null,
     },
     {
-      id: 4,
+      id: 't-4',
       title: 'T4',
       note: '',
       dueDay: w1Thu,
@@ -2151,7 +2150,7 @@ test('AdvancedAnalytics computes bounce-back, at-risk, matrix, flex/measured, sc
     }, // overdue by 2d on w1Sat
     // Early finish & goal
     {
-      id: 5,
+      id: 't-5',
       title: 'Early Task',
       note: '',
       dueDay: todayDay + 2,
@@ -2164,7 +2163,7 @@ test('AdvancedAnalytics computes bounce-back, at-risk, matrix, flex/measured, sc
       deletedAt: null,
     }, // 3d early
     {
-      id: 6,
+      id: 't-6',
       title: 'Open Goal',
       note: '',
       dueDay: null,
@@ -2178,7 +2177,7 @@ test('AdvancedAnalytics computes bounce-back, at-risk, matrix, flex/measured, sc
     },
     // Repeatable tasks
     {
-      id: 7,
+      id: 't-7',
       title: 'Pay bills',
       note: '',
       dueDay: w0Mon,
@@ -2191,7 +2190,7 @@ test('AdvancedAnalytics computes bounce-back, at-risk, matrix, flex/measured, sc
       deletedAt: null,
     },
     {
-      id: 8,
+      id: 't-8',
       title: 'Pay bills',
       note: '',
       dueDay: w1Mon,
@@ -2228,7 +2227,7 @@ test('AdvancedAnalytics computes bounce-back, at-risk, matrix, flex/measured, sc
 
   // 2. At-risk: fixedHabit has 4 trailing misses & drop from 100% -> <25%
   assert.equal(report.atRiskHabits.length, 1);
-  assert.equal(report.atRiskHabits[0].habit.id, 101);
+  assert.equal(report.atRiskHabits[0].habit.id, 'h-101');
   assert.equal(report.atRiskHabits[0].consecutiveMisses, 4);
   assert.equal(report.atRiskHabits[0].reason, 'both');
 
@@ -2307,7 +2306,7 @@ test('AdvancedAnalytics habitWeekdayMatrix distinguishes allowed vs off-schedule
   const mon = CivilCalendar.fromLocalDate(2026, 11, 2); // Monday
   const sat = mon + 5; // Saturday (off-schedule)
   const monSatOnly: Habit = {
-    id: 201,
+    id: 'h-201',
     name: 'Weekday Flex',
     color: '#3B82F6',
     weekdays: 0b0011111, // Mon-Fri allowed, Sat-Sun off-schedule
@@ -2318,8 +2317,8 @@ test('AdvancedAnalytics habitWeekdayMatrix distinguishes allowed vs off-schedule
     updatedAt: 1000,
   };
   const checkins: HabitCheckin[] = [
-    { habitId: 201, dayIndex: mon, done: true, updatedAt: 1000 },
-    { habitId: 201, dayIndex: sat, done: true, updatedAt: 2000 }, // off-schedule check-in
+    { habitId: 'h-201', dayIndex: mon, done: true, updatedAt: 1000 },
+    { habitId: 'h-201', dayIndex: sat, done: true, updatedAt: 2000 }, // off-schedule check-in
   ];
   const snapshot: DomainSnapshot = {
     habits: [monSatOnly],
@@ -2396,7 +2395,7 @@ test('ChartsAnalytics.perfectDaysSummary preserves prior streak while todayDay i
   const today = CivilCalendar.fromLocalDate(2026, 11, 25);
   const habits: Habit[] = [
     {
-      id: 1,
+      id: 'h-1',
       name: 'Habit A',
       color: '#3B82F6',
       weekdays: 0b1111111,
@@ -2407,7 +2406,7 @@ test('ChartsAnalytics.perfectDaysSummary preserves prior streak while todayDay i
       updatedAt: 1,
     },
     {
-      id: 2,
+      id: 'h-2',
       name: 'Habit B',
       color: '#22C55E',
       weekdays: 0b1111111,
@@ -2421,8 +2420,8 @@ test('ChartsAnalytics.perfectDaysSummary preserves prior streak while todayDay i
 
   const baseCheckins: HabitCheckin[] = [];
   for (let d = start; d < today; d++) {
-    baseCheckins.push({ habitId: 1, dayIndex: d, done: true, updatedAt: 1 });
-    baseCheckins.push({ habitId: 2, dayIndex: d, done: true, updatedAt: 1 });
+    baseCheckins.push({ habitId: 'h-1', dayIndex: d, done: true, updatedAt: 1 });
+    baseCheckins.push({ habitId: 'h-2', dayIndex: d, done: true, updatedAt: 1 });
   }
 
   // 0 of 2 done today -> preserves 5d perfect streak
@@ -2433,7 +2432,7 @@ test('ChartsAnalytics.perfectDaysSummary preserves prior streak while todayDay i
   // 1 of 2 done today -> still in progress, preserves 5d perfect streak
   const midDay = ChartsAnalytics.perfectDaysSummary(
     habits,
-    [...baseCheckins, { habitId: 1, dayIndex: today, done: true, updatedAt: 2 }],
+    [...baseCheckins, { habitId: 'h-1', dayIndex: today, done: true, updatedAt: 2 }],
     start,
     today,
     today
@@ -2446,8 +2445,8 @@ test('ChartsAnalytics.perfectDaysSummary preserves prior streak while todayDay i
     habits,
     [
       ...baseCheckins,
-      { habitId: 1, dayIndex: today, done: true, updatedAt: 2 },
-      { habitId: 2, dayIndex: today, done: true, updatedAt: 3 },
+      { habitId: 'h-1', dayIndex: today, done: true, updatedAt: 2 },
+      { habitId: 'h-2', dayIndex: today, done: true, updatedAt: 3 },
     ],
     start,
     today,
@@ -2459,7 +2458,7 @@ test('ChartsAnalytics.perfectDaysSummary preserves prior streak while todayDay i
   // Incomplete past day (e.g. viewing a range ending before today) resets currentPerfectStreak to 0
   const pastIncomplete = ChartsAnalytics.perfectDaysSummary(
     habits,
-    [...baseCheckins, { habitId: 1, dayIndex: today, done: true, updatedAt: 2 }],
+    [...baseCheckins, { habitId: 'h-1', dayIndex: today, done: true, updatedAt: 2 }],
     start,
     today,
     today + 1
@@ -2471,8 +2470,8 @@ test('ChartsAnalytics.perfectDaysSummary preserves prior streak while todayDay i
   const extendedHabits = habits.map((h) => ({ ...h, startDay: earlierStart }));
   const extendedCheckins = [...baseCheckins];
   for (let d = earlierStart; d < start; d++) {
-    extendedCheckins.push({ habitId: 1, dayIndex: d, done: true, updatedAt: 1 });
-    extendedCheckins.push({ habitId: 2, dayIndex: d, done: true, updatedAt: 1 });
+    extendedCheckins.push({ habitId: 'h-1', dayIndex: d, done: true, updatedAt: 1 });
+    extendedCheckins.push({ habitId: 'h-2', dayIndex: d, done: true, updatedAt: 1 });
   }
   const windowed = ChartsAnalytics.perfectDaysSummary(
     extendedHabits,
@@ -2516,8 +2515,6 @@ test('Utils edge cases: CivilCalendar labels/parsing, DateRangeResolver custom i
 
   // HabitAppearance fallbacks
   assert.equal(HabitAppearance.normalizeHex('not-hex'), null);
-  const parsedFallback = HabitAppearance.parse('not-valid');
-  assert.equal(parsedFallback.badge.kind, 'none');
   assert.equal(HabitAppearance.getContrastTextColor('#FFFFFF'), '#0A0B0E');
   assert.equal(HabitAppearance.getContrastTextColor('#000000'), '#FFFFFF');
 

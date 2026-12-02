@@ -15,35 +15,6 @@ export class CalendarReminderService {
     this.executor = executor;
   }
 
-  public async syncRemoteCalendarId(
-    mode: SessionMode | null,
-    accessToken: string | null,
-    localCalendarId: string | null,
-    trackerTimeZone: string,
-    localPrefs?: Pick<
-      ReminderPreferences,
-      'taskReminderSlotId' | 'horizonDays' | 'calendarEnabled'
-    > & {
-      timeZoneUpdatedAt?: number;
-    }
-  ): Promise<{
-    calendarId: string | null;
-    timeZone: string | null;
-    timeZoneUpdatedAt?: number;
-    taskReminderSlotId?: string | null;
-    horizonDays?: number;
-    calendarEnabled?: boolean;
-    updatedAt?: number;
-  } | null> {
-    return this.executor.syncRemoteCalendarId(
-      mode,
-      accessToken,
-      localCalendarId,
-      trackerTimeZone,
-      localPrefs
-    );
-  }
-
   public async prepareSyncPlan(
     mode: SessionMode | null,
     accessToken: string | null,
@@ -65,12 +36,9 @@ export class CalendarReminderService {
   public async applySyncPlan(
     mode: SessionMode | null,
     accessToken: string | null,
-    plan: CalendarSyncPlan,
-    prefs?: Pick<ReminderPreferences, 'taskReminderSlotId' | 'horizonDays' | 'calendarEnabled'> & {
-      timeZoneUpdatedAt?: number;
-    }
+    plan: CalendarSyncPlan
   ): Promise<CalendarSyncApplyResult> {
-    return this.executor.applySyncPlan(mode, accessToken, plan, prefs);
+    return this.executor.applySyncPlan(mode, accessToken, plan);
   }
 
   public async deleteReminderCalendar(
@@ -79,5 +47,13 @@ export class CalendarReminderService {
     calendarId: string
   ): Promise<void> {
     await this.executor.deleteReminderCalendar(mode, accessToken, calendarId);
+  }
+
+  public async deleteAllAppCalendars(
+    mode: SessionMode | null,
+    accessToken: string | null,
+    knownCalendarId: string | null = null
+  ): Promise<number> {
+    return this.executor.deleteAllAppCalendars(mode, accessToken, knownCalendarId);
   }
 }

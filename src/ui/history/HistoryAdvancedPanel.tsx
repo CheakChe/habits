@@ -21,7 +21,7 @@ interface HistoryAdvancedPanelProps {
   onChangeNotesFilter: (filter: AdvancedNotesFilter) => void;
   onSelectDay: (dayIndex: number) => void;
   onInspectDayInCalendar: (dayIndex: number) => void;
-  onSelectHabitFilter: (filter: 'all' | number[]) => void;
+  onSelectHabitFilter: (filter: 'all' | string[]) => void;
 }
 
 export function HistoryAdvancedPanel(props: HistoryAdvancedPanelProps): JSX.Element {

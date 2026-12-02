@@ -1,8 +1,13 @@
-import { Habit, HabitCheckin, normalizeWeeklyTarget } from '../../types/domain';
+import {
+  Habit,
+  HabitCheckin,
+  compareByCreatedAtAndId,
+  normalizeWeeklyTarget,
+} from '../../types/domain';
 import { CivilCalendar } from '../civil-calendar';
 import { HabitSchedule } from '../habit-schedule';
 import { calculateHabitStreaks } from './habit-metrics';
-import { effectiveFlexibleWeekTarget } from './helpers';
+import { effectiveFlexibleWeekTarget, groupCheckinsByHabit } from './helpers';
 import { DayHabitCounts, HabitPeriodSummary } from './types';
 
 export function computePeriodDayStats(
@@ -30,12 +35,12 @@ export function computePeriodDayStats(
     }
   };
 
-  const habitById = new Map<number, Habit>();
+  const habitById = new Map<string, Habit>();
   for (const h of habits) {
     habitById.set(h.id, h);
   }
 
-  const doneByHabit = new Map<number, Set<number>>();
+  const doneByHabit = new Map<string, Set<number>>();
   for (const c of checkins) {
     const habit = habitById.get(c.habitId);
     if (!habit || !HabitSchedule.isCheckinDoneForDay(habit, c, c.dayIndex)) {
@@ -224,16 +229,19 @@ export function summarizeHabitsForRange(
   checkins: HabitCheckin[],
   startDay: number,
   endDay: number,
-  todayDay: number
+  todayDay: number,
+  preGrouped?: Map<string, HabitCheckin[]>
 ): HabitPeriodSummary[] {
   const effectiveEnd = Math.min(endDay, todayDay);
   const allowPending = effectiveEnd >= todayDay;
+  const checkinsByHabit = preGrouped ?? groupCheckinsByHabit(checkins);
 
   const rows: HabitPeriodSummary[] = habits.map((habit) => {
+    const habitCheckins = checkinsByHabit.get(habit.id) ?? [];
     const effectiveStart = Math.max(habit.startDay, startDay);
     const metrics = calculateHabitStreaks(
       habit,
-      checkins,
+      habitCheckins,
       effectiveStart,
       effectiveEnd,
       allowPending
@@ -250,8 +258,8 @@ export function summarizeHabitsForRange(
     };
     if (HabitSchedule.hasAnyDailyTarget(habit) && effectiveEnd >= effectiveStart) {
       let totalValue = 0;
-      for (const c of checkins) {
-        if (c.habitId === habit.id && c.dayIndex >= effectiveStart && c.dayIndex <= effectiveEnd) {
+      for (const c of habitCheckins) {
+        if (c.dayIndex >= effectiveStart && c.dayIndex <= effectiveEnd) {
           totalValue += HabitSchedule.getCheckinValueForDay(habit, c, c.dayIndex);
         }
       }
@@ -271,7 +279,7 @@ export function summarizeHabitsForRange(
     if (b.completedDays !== a.completedDays) {
       return b.completedDays - a.completedDays;
     }
-    return a.habit.id - b.habit.id;
+    return compareByCreatedAtAndId(a.habit, b.habit);
   });
 }
 

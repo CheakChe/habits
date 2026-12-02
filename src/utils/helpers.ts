@@ -5,6 +5,18 @@ export class NonRetryableError extends Error {
   }
 }
 
+export type AuthErrorReason = 'expired' | 'insufficient_scope';
+
+export class AuthError extends NonRetryableError {
+  public readonly reason: AuthErrorReason;
+
+  constructor(message: string, reason: AuthErrorReason = 'expired') {
+    super(message);
+    this.name = 'AuthError';
+    this.reason = reason;
+  }
+}
+
 export class Helpers {
   public static async withRetry<T>(
     operation: () => Promise<T>,

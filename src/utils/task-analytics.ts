@@ -1,4 +1,4 @@
-import { Task, TaskStatus } from '../types/domain';
+import { Task, TaskStatus, compareByCreatedAtAndId } from '../types/domain';
 import { CivilCalendar } from './civil-calendar';
 
 export interface WeeklyTaskBucket {
@@ -377,11 +377,10 @@ export class TaskAnalytics {
       else archived.push(task);
     }
 
-    const byId = (a: Task, b: Task) => a.id - b.id;
-    done.sort(byId);
-    notDone.sort(byId);
-    archived.sort(byId);
-    dueOpen.sort(byId);
+    done.sort(compareByCreatedAtAndId);
+    notDone.sort(compareByCreatedAtAndId);
+    archived.sort(compareByCreatedAtAndId);
+    dueOpen.sort(compareByCreatedAtAndId);
 
     return { done, notDone, archived, dueOpen };
   }

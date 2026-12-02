@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/App';
 import { AdvancedAnalytics } from '../../src/utils/advanced-analytics';
 import { ChartsAnalytics } from '../../src/utils/charts-analytics';
+import { RuntimeProfiler } from '../../src/utils/profiler';
+import { StreakCalculator } from '../../src/utils/streak-calculator';
 import { TodayBoard } from '../../src/utils/today-board';
 import { FakeIndexedDBFactory } from '../helpers/fake-indexeddb';
 
@@ -11,6 +13,8 @@ describe('App integration', () => {
 
   beforeEach(() => {
     localStorage.clear();
+    RuntimeProfiler.setEnabled(false);
+    RuntimeProfiler.reset();
     Object.defineProperty(globalThis, 'indexedDB', {
       value: new FakeIndexedDBFactory(),
       configurable: true,
@@ -19,6 +23,8 @@ describe('App integration', () => {
   });
 
   afterEach(() => {
+    RuntimeProfiler.setEnabled(false);
+    RuntimeProfiler.reset();
     Object.defineProperty(globalThis, 'indexedDB', {
       value: prevIndexedDB,
       configurable: true,
@@ -57,6 +63,11 @@ describe('App integration', () => {
     fireEvent.click(nav.querySelectorAll('button')[3]); // Progress
     expect(screen.getByRole('heading', { name: /^progress$/i })).toBeInTheDocument();
 
+    // Guest mode must never inject Google Identity Services script
+    expect(
+      document.querySelector('script[src="https://accounts.google.com/gsi/client"]')
+    ).toBeNull();
+
     // Open Account & Mode modal from header Guest Mode button
     fireEvent.click(screen.getByRole('button', { name: /guest mode/i }));
     expect(screen.getByRole('dialog', { name: /workspace & sync mode/i })).toBeInTheDocument();
@@ -74,9 +85,9 @@ describe('App integration', () => {
 
     // Google header and sub-header bar
     expect(screen.getByText(/google mode \(alex@example\.com\)/i)).toBeInTheDocument();
-    const driveBtn = screen.getByRole('button', { name: /reconnect drive/i });
+    const driveBtn = screen.getByRole('button', { name: /drive paused/i });
 
-    // Right-click Reconnect Drive opens Account & Mode modal
+    // Right-click Drive status button opens Account & Mode modal
     fireEvent.contextMenu(driveBtn);
     expect(screen.getByRole('dialog', { name: /workspace & sync mode/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /close modal/i }));
@@ -114,8 +125,8 @@ describe('App integration', () => {
     fireEvent.click(mobileButtons[0]);
     expect(screen.getByRole('heading', { name: /^today$/i })).toBeInTheDocument();
 
-    // Clicking Reconnect Drive without OAuth configured displays error sync banner and can be dismissed
-    fireEvent.click(screen.getByRole('button', { name: /reconnect drive/i }));
+    // After creating a local task without a token, header switches from "Drive paused" to "Tap to sync"; clicking it without OAuth configured displays error sync banner
+    fireEvent.click(screen.getByRole('button', { name: /tap to sync/i }));
     const banner = await screen.findByRole('status');
     expect(banner).toHaveTextContent(/google sign-in is not configured/i);
     fireEvent.click(within(banner).getByRole('button', { name: /dismiss message/i }));
@@ -185,9 +196,6 @@ describe('App integration', () => {
           return new Response(JSON.stringify({ email: 'sam@example.com' }), { status: 200 });
         }
         if (method === 'GET' && url.includes('/drive/v3/files?spaces=appDataFolder')) {
-          if (url.includes('habits-reminders.json')) {
-            return new Response(JSON.stringify({ files: [] }), { status: 200 });
-          }
           return new Response(
             JSON.stringify({
               files: driveFileCreated
@@ -205,18 +213,7 @@ describe('App integration', () => {
           );
         }
         if (url.includes('/upload/drive/v3/files')) {
-          if (method === 'POST' && !url.includes('habits-reminders')) {
-            const bodyText =
-              init?.body instanceof Uint8Array
-                ? new TextDecoder().decode(init.body)
-                : init?.body instanceof Blob
-                  ? await init.body.text()
-                  : typeof init?.body === 'string'
-                    ? init.body
-                    : '';
-            if (bodyText.includes('habits-reminders.json')) {
-              return new Response(JSON.stringify({ id: 'meta-1' }), { status: 200 });
-            }
+          if (method === 'POST') {
             savedSnapshotBytes = await extractMultipartBytes(init?.body);
             driveFileCreated = true;
             return new Response(
@@ -321,13 +318,13 @@ describe('App integration', () => {
     try {
       render(() => <App />);
 
-      // Sign in via EntryView -> Sign in with Google
+      // Sign in via EntryView -> Sign in with Google (auto-sync active by default)
       fireEvent.click(screen.getByRole('button', { name: /sign in with google/i }));
       await waitFor(() =>
-        expect(screen.getByRole('button', { name: /^sync drive$/i })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: /^synced$/i })).toBeInTheDocument()
       );
 
-      // Add a habit first, then upload snapshot via Sync Drive -> SyncConfirmModal
+      // Add a habit -> quiet auto-sync uploads without SyncConfirmModal or noisy success banner
       fireEvent.click(screen.getByRole('button', { name: /create first habit/i }));
       const habitDialog = screen.getByRole('dialog', { name: /new habit/i });
       fireEvent.input(within(habitDialog).getByLabelText(/^name$/i), {
@@ -336,11 +333,38 @@ describe('App integration', () => {
       fireEvent.click(within(habitDialog).getByRole('button', { name: /create habit/i }));
       await waitFor(() => expect(screen.getByText('Cloud Walk')).toBeInTheDocument());
 
+      const savingBtn = await screen.findByRole('button', { name: /^saving\.\.\.$/i });
+      fireEvent.click(savingBtn);
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /^synced$/i })).toBeInTheDocument()
+      );
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+      // Turning Automatic Drive Sync off restores Sync Drive + SyncConfirmModal manual workflow
+      fireEvent.click(screen.getByRole('button', { name: /account & mode/i }));
+      const syncSettingModal = screen.getByRole('dialog', { name: /workspace & sync mode/i });
+      fireEvent.click(
+        within(syncSettingModal).getByRole('switch', { name: /automatic drive sync/i })
+      );
+      fireEvent.click(within(syncSettingModal).getByRole('button', { name: /close modal/i }));
+
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /^sync drive$/i })).toBeInTheDocument()
+      );
+      fireEvent.click(screen.getByRole('button', { name: /new habit/i }));
+      const manualHabitDialog = screen.getByRole('dialog', { name: /new habit/i });
+      fireEvent.input(within(manualHabitDialog).getByLabelText(/^name$/i), {
+        target: { value: 'Manual Walk' },
+      });
+      fireEvent.click(within(manualHabitDialog).getByRole('button', { name: /create habit/i }));
+      await waitFor(() => expect(screen.getByText('Manual Walk')).toBeInTheDocument());
+
       fireEvent.click(screen.getByRole('button', { name: /^sync drive$/i }));
       const syncModal = await screen.findByRole('dialog', {
-        name: /create google drive snapshot/i,
+        name: /update google drive snapshot/i,
       });
-      fireEvent.click(within(syncModal).getByRole('button', { name: /upload snapshot/i }));
+      fireEvent.click(within(syncModal).getByRole('button', { name: /update snapshot/i }));
       await waitFor(() =>
         expect(screen.getByRole('status')).toHaveTextContent(/snapshot uploaded to google drive/i)
       );
@@ -422,16 +446,28 @@ describe('App integration', () => {
     expect(screen.getByText('0/10 cups')).toBeInTheDocument();
 
     // Perform sequential +1, +5, +1, +5 increments
-    fireEvent.click(screen.getByRole('button', { name: /add 1 cups to water/i }));
-    await waitFor(() => expect(screen.getByText('1/10 cups')).toBeInTheDocument());
+    const add1Btn = () => screen.getByRole('button', { name: /add 1 cups to water/i });
+    const add5Btn = () => screen.getByRole('button', { name: /add 5 cups to water/i });
 
-    fireEvent.click(screen.getByRole('button', { name: /add 5 cups to water/i }));
-    await waitFor(() => expect(screen.getByText('6/10 cups')).toBeInTheDocument());
+    fireEvent.click(add1Btn());
+    await waitFor(() => {
+      expect(screen.getByText('1/10 cups')).toBeInTheDocument();
+      expect(add5Btn()).not.toBeDisabled();
+    });
 
-    fireEvent.click(screen.getByRole('button', { name: /add 1 cups to water/i }));
-    await waitFor(() => expect(screen.getByText('7/10 cups')).toBeInTheDocument());
+    fireEvent.click(add5Btn());
+    await waitFor(() => {
+      expect(screen.getByText('6/10 cups')).toBeInTheDocument();
+      expect(add1Btn()).not.toBeDisabled();
+    });
 
-    fireEvent.click(screen.getByRole('button', { name: /add 5 cups to water/i }));
+    fireEvent.click(add1Btn());
+    await waitFor(() => {
+      expect(screen.getByText('7/10 cups')).toBeInTheDocument();
+      expect(add5Btn()).not.toBeDisabled();
+    });
+
+    fireEvent.click(add5Btn());
     await waitFor(() => expect(screen.getByText('12/10 cups')).toBeInTheDocument());
 
     // Target reached => main completion toggle marks habit done
@@ -539,7 +575,8 @@ describe('App integration', () => {
   it('preserves lazy caches across all top-level tabs and subtabs unless data changes', async () => {
     const advancedSpy = vi.spyOn(AdvancedAnalytics, 'compute');
     const chartsSpy = vi.spyOn(ChartsAnalytics, 'perfectDaysSummary');
-    const todaySpy = vi.spyOn(TodayBoard, 'getNoDateTasks');
+    const todayHabitsSpy = vi.spyOn(StreakCalculator, 'calculateWeeklyProgress');
+    const todayNoDateSpy = vi.spyOn(TodayBoard, 'getNoDateTasks');
     const tasksSpy = vi.spyOn(TodayBoard, 'filterTasksByStatuses');
     try {
       render(() => <App />);
@@ -558,7 +595,8 @@ describe('App integration', () => {
       expect(advancedSpy).toHaveBeenCalledTimes(0);
       expect(chartsSpy).toHaveBeenCalledTimes(0);
       expect(tasksSpy).toHaveBeenCalledTimes(0);
-      const todayCallsAfterCreate = todaySpy.mock.calls.length;
+      const todayHabitsAfterCreate = todayHabitsSpy.mock.calls.length;
+      const todayNoDateAfterCreate = todayNoDateSpy.mock.calls.length;
 
       // Visit Tasks (computes once) -> Habits -> Progress -> Charts (computes once) -> Advanced (computes once)
       const nav = screen.getByRole('navigation', { name: /primary navigation/i });
@@ -568,6 +606,7 @@ describe('App integration', () => {
 
       fireEvent.click(nav.querySelectorAll('button')[1]); // Habits
       expect(screen.getByRole('heading', { name: /^habits$/i })).toBeInTheDocument();
+      const habitsCallsAfterHabitsTab = todayHabitsSpy.mock.calls.length;
 
       fireEvent.click(nav.querySelectorAll('button')[3]); // Progress (Calendar by default)
       expect(chartsSpy).toHaveBeenCalledTimes(0);
@@ -584,7 +623,8 @@ describe('App integration', () => {
       // Round-trip across Today -> Tasks -> Habits -> Progress -> Charts -> Advanced without data changes
       fireEvent.click(nav.querySelectorAll('button')[0]); // Today
       expect(screen.getByRole('heading', { name: /^today$/i })).toBeInTheDocument();
-      expect(todaySpy).toHaveBeenCalledTimes(todayCallsAfterCreate);
+      expect(todayHabitsSpy).toHaveBeenCalledTimes(habitsCallsAfterHabitsTab);
+      expect(todayNoDateSpy).toHaveBeenCalledTimes(todayNoDateAfterCreate);
 
       fireEvent.click(nav.querySelectorAll('button')[2]); // Tasks
       expect(tasksSpy).toHaveBeenCalledTimes(1);
@@ -598,7 +638,7 @@ describe('App integration', () => {
       fireEvent.click(screen.getByRole('tab', { name: /advanced/i }));
       expect(advancedSpy).toHaveBeenCalledTimes(1);
 
-      // Go to Today, mark habit done -> Today updates immediately, Charts/Advanced stay deferred until visited
+      // Go to Today, mark habit done -> Today habit slice updates (+1), Today tasks stay cached, Charts/Advanced deferred
       fireEvent.click(nav.querySelectorAll('button')[0]);
       fireEvent.click(screen.getByRole('button', { name: /mark meditate as done/i }));
       await waitFor(() =>
@@ -606,7 +646,9 @@ describe('App integration', () => {
           screen.getByRole('button', { name: /mark meditate as not done/i })
         ).toBeInTheDocument()
       );
-      expect(todaySpy).toHaveBeenCalledTimes(todayCallsAfterCreate + 1);
+      expect(todayHabitsAfterCreate).toBe(1);
+      expect(todayHabitsSpy).toHaveBeenCalledTimes(habitsCallsAfterHabitsTab + 1);
+      expect(todayNoDateSpy).toHaveBeenCalledTimes(todayNoDateAfterCreate);
       expect(chartsSpy).toHaveBeenCalledTimes(1);
       expect(advancedSpy).toHaveBeenCalledTimes(1);
 
@@ -621,8 +663,176 @@ describe('App integration', () => {
     } finally {
       advancedSpy.mockRestore();
       chartsSpy.mockRestore();
-      todaySpy.mockRestore();
+      todayHabitsSpy.mockRestore();
+      todayNoDateSpy.mockRestore();
       tasksSpy.mockRestore();
     }
+  });
+
+  it('keeps profiler hidden by default until Alt+F9 toggles it and records only when enabled', async () => {
+    render(() => <App />);
+    fireEvent.click(screen.getByRole('button', { name: /continue as guest/i }));
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: /^today$/i })).toBeInTheDocument()
+    );
+
+    // Zero DOM footprint by default
+    expect(screen.queryByRole('region', { name: /performance profiler/i })).not.toBeInTheDocument();
+    expect(RuntimeProfiler.enabled).toBe(false);
+    expect(RuntimeProfiler.getSnapshot().stats).toHaveLength(0);
+
+    // Reveal setting via Alt+F9
+    fireEvent.keyDown(window, { key: 'F9', code: 'F9', altKey: true });
+    const panel = screen.getByRole('region', { name: /performance profiler/i });
+    expect(panel).toBeInTheDocument();
+    expect(within(panel).getByText(/disabled — zero runtime overhead/i)).toBeInTheDocument();
+
+    const toggle = within(panel).getByRole('switch', { name: /toggle performance profiling/i });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+    // Toggle profiling ON
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(RuntimeProfiler.enabled).toBe(true);
+
+    // Perform an operation while enabled -> records write & selector timings
+    fireEvent.click(screen.getByRole('button', { name: /create first habit/i }));
+    const dialog = screen.getByRole('dialog', { name: /new habit/i });
+    fireEvent.input(within(dialog).getByLabelText(/^name$/i), { target: { value: 'Read' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /create habit/i }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await waitFor(() => {
+      expect(within(panel).getByText('write.saveHabit')).toBeInTheDocument();
+      expect(within(panel).getByText('selector.today')).toBeInTheDocument();
+    });
+
+    // Reset clears recorded operations
+    fireEvent.click(within(panel).getByRole('button', { name: /^reset$/i }));
+    await waitFor(() => {
+      expect(within(panel).queryByText('write.saveHabit')).not.toBeInTheDocument();
+    });
+
+    // Turn back OFF and hide with Alt+F9
+    fireEvent.click(toggle);
+    expect(RuntimeProfiler.enabled).toBe(false);
+    fireEvent.keyDown(window, { key: 'F9', code: 'F9', altKey: true });
+    expect(screen.queryByRole('region', { name: /performance profiler/i })).not.toBeInTheDocument();
+  });
+
+  it('blocks a second tab via Web Locks before opening IndexedDB and unlocks when the first tab closes', async () => {
+    let lockHeld = true;
+    const queuedWaiters: Array<() => void> = [];
+
+    const mockLocks = {
+      request<T = unknown>(
+        _name: string,
+        options: { ifAvailable?: boolean; signal?: AbortSignal },
+        callback: (lock: object | null) => Promise<T> | T
+      ): Promise<T> {
+        if (!lockHeld) {
+          lockHeld = true;
+          return Promise.resolve(callback({ name: 'habits_single_tab_lock' })).finally(() => {
+            lockHeld = false;
+            const next = queuedWaiters.shift();
+            if (next) next();
+          });
+        }
+        if (options.ifAvailable) {
+          return Promise.resolve(callback(null));
+        }
+        return new Promise<T>((resolve, reject) => {
+          const run = () => {
+            if (options.signal?.aborted) {
+              const err = new Error('Aborted');
+              err.name = 'AbortError';
+              reject(err);
+              return;
+            }
+            lockHeld = true;
+            Promise.resolve(callback({ name: 'habits_single_tab_lock' }))
+              .then(resolve, reject)
+              .finally(() => {
+                lockHeld = false;
+                const next = queuedWaiters.shift();
+                if (next) next();
+              });
+          };
+          queuedWaiters.push(run);
+          options.signal?.addEventListener(
+            'abort',
+            () => {
+              const idx = queuedWaiters.indexOf(run);
+              if (idx >= 0) queuedWaiters.splice(idx, 1);
+              const err = new Error('Aborted');
+              err.name = 'AbortError';
+              reject(err);
+            },
+            { once: true }
+          );
+        });
+      },
+    };
+
+    const openSpy = vi.spyOn(globalThis.indexedDB, 'open');
+    const prevNavigator = globalThis.navigator;
+    const locksDescriptor = Object.getOwnPropertyDescriptor(prevNavigator, 'locks');
+    Object.defineProperty(prevNavigator, 'locks', {
+      value: mockLocks,
+      configurable: true,
+    });
+
+    try {
+      render(() => <App />);
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole('heading', { name: /already open in another tab/i })
+        ).toBeInTheDocument()
+      );
+      expect(screen.queryByRole('button', { name: /continue as guest/i })).not.toBeInTheDocument();
+      expect(openSpy).not.toHaveBeenCalled();
+
+      // Clicking Check again while still locked displays status feedback without opening DB
+      fireEvent.click(screen.getByRole('button', { name: /check again/i }));
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent(/still open in another tab/i)
+      );
+      expect(openSpy).not.toHaveBeenCalled();
+
+      // Simulate first tab closing & releasing the Web Lock -> second tab unlocks automatically
+      lockHeld = false;
+      const wake = queuedWaiters.shift();
+      if (wake) wake();
+
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /continue as guest/i })).toBeInTheDocument()
+      );
+      expect(openSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      openSpy.mockRestore();
+      if (locksDescriptor) {
+        Object.defineProperty(prevNavigator, 'locks', locksDescriptor);
+      } else {
+        delete (prevNavigator as unknown as Record<string, unknown>).locks;
+      }
+    }
+  });
+
+  it('blocks a second simultaneous App render using localStorage lease fallback and unlocks on unmount', async () => {
+    const firstRender = render(() => <App />);
+    expect(screen.getByRole('button', { name: /continue as guest/i })).toBeInTheDocument();
+
+    const secondRender = render(() => <App />);
+    expect(
+      secondRender.getByRole('heading', { name: /already open in another tab/i })
+    ).toBeInTheDocument();
+
+    // Unmount first tab -> second tab acquires lock when checked
+    firstRender.unmount();
+    fireEvent.click(secondRender.getByRole('button', { name: /check again/i }));
+    await waitFor(() =>
+      expect(secondRender.getByRole('button', { name: /continue as guest/i })).toBeInTheDocument()
+    );
   });
 });

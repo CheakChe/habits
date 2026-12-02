@@ -3,7 +3,7 @@ import test from 'node:test';
 import { ConcurrentSyncError, DriveSyncService } from '../src/sync/drive-sync-service';
 import { SnapshotCodec } from '../src/sync/snapshot-codec';
 import { DomainSnapshot } from '../src/types/domain';
-import { NonRetryableError } from '../src/utils/helpers';
+import { AuthError, NonRetryableError } from '../src/utils/helpers';
 
 function resolveFetchUrl(input: string | URL | Request): string {
   return typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -13,7 +13,7 @@ function makeSnapshot(overrides?: Partial<DomainSnapshot>): DomainSnapshot {
   return {
     habits: overrides?.habits ?? [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Run',
         color: '#3B82F6',
         weekdays: 127,
@@ -173,7 +173,7 @@ test('DriveSyncService merges remote changes cleanly without uploading when remo
   const remoteSnapshot = makeSnapshot({
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Updated on phone',
         color: '#22C55E',
         weekdays: 127,
@@ -279,7 +279,7 @@ test('DriveSyncService detects optimistic concurrency conflicts before POST/PATC
   const localNewer = makeSnapshot({
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Edited locally',
         color: '#3B82F6',
         weekdays: 127,
@@ -403,7 +403,7 @@ test('DriveSyncService consolidates duplicate habits-snapshot.bin files and clea
   const snapNewerRemote = makeSnapshot({
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Primary Habit',
         color: '#3B82F6',
         weekdays: 127,
@@ -414,13 +414,13 @@ test('DriveSyncService consolidates duplicate habits-snapshot.bin files and clea
         updatedAt: 2000,
       },
     ],
-    checkins: [{ habitId: 1, dayIndex: 20770, done: true, updatedAt: 2000 }],
+    checkins: [{ habitId: 'h-1', dayIndex: 20770, done: true, updatedAt: 2000 }],
   });
 
   const snapDuplicateRemote = makeSnapshot({
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Primary Habit',
         color: '#3B82F6',
         weekdays: 127,
@@ -431,7 +431,7 @@ test('DriveSyncService consolidates duplicate habits-snapshot.bin files and clea
         updatedAt: 1500,
       },
       {
-        id: 2,
+        id: 'h-2',
         name: 'Lost Duplicate Habit',
         color: '#22C55E',
         weekdays: 127,
@@ -538,7 +538,7 @@ test('DriveSyncService prunes old revisions beyond keep limit after PATCH and le
   const localNewer = makeSnapshot({
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Updated Habit',
         color: '#3B82F6',
         weekdays: 127,
@@ -610,7 +610,7 @@ test('DriveSyncService lists, inspects, and restores historical revisions cleanl
   const rev1Snap = makeSnapshot({
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Clean Old State',
         color: '#22C55E',
         weekdays: 127,
@@ -625,7 +625,7 @@ test('DriveSyncService lists, inspects, and restores historical revisions cleanl
   const rev2HeadSnap = makeSnapshot({
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Broken Newer State',
         color: '#EF4444',
         weekdays: 127,
@@ -757,4 +757,233 @@ test('DriveSyncService handles revision auth/empty/error states and tolerates cl
     /empty/i
   );
   await assert.rejects(() => service.inspectRevision('google', 'tok', 'file-1', 'rev-404'), /404/);
+});
+
+test('DriveSyncService.deleteAllRemoteData deletes paginated appDataFolder files, tolerates 404, and resets upload cache', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const service = new DriveSyncService();
+  const snap = makeSnapshot();
+  const snapBytes = SnapshotCodec.pack(snap);
+  const deletedIds: string[] = [];
+
+  globalThis.fetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = resolveFetchUrl(input);
+    const method = init?.method ?? 'GET';
+
+    if (method === 'GET' && url.includes('spaces=appDataFolder')) {
+      if (url.includes('pageToken=page-2')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              files: [{ id: 'extra-2', name: 'old-extra.bin' }],
+            }),
+            { status: 200 }
+          )
+        );
+      }
+      if (url.includes('pageSize=100')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              files: [
+                { id: 'snap-1', name: 'habits-snapshot.bin' },
+                { id: 'extra-1', name: 'duplicate.bin' },
+              ],
+              nextPageToken: 'page-2',
+            }),
+            { status: 200 }
+          )
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            files: [
+              {
+                id: 'snap-1',
+                name: 'habits-snapshot.bin',
+                version: '5',
+                modifiedTime: '2026-12-01T10:00:00Z',
+              },
+            ],
+          }),
+          { status: 200 }
+        )
+      );
+    }
+    if (method === 'GET' && url.endsWith('/drive/v3/files/snap-1?alt=media')) {
+      return Promise.resolve(new Response(new Uint8Array(snapBytes), { status: 200 }));
+    }
+    if (method === 'DELETE' && url.includes('/drive/v3/files/')) {
+      const id = url.split('/drive/v3/files/')[1]?.split('?')[0] ?? '';
+      deletedIds.push(id);
+      if (id === 'extra-1') {
+        return Promise.resolve(new Response('Not found', { status: 404 }));
+      }
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+    return Promise.resolve(new Response('unexpected', { status: 500 }));
+  };
+
+  // Prime remote cache via up-to-date prepareSync
+  const prep = await service.prepareSync('google', 'tok', snap);
+  assert.equal(prep.status, 'up-to-date');
+  assert.equal(await service.isRemoteUnchanged('google', 'tok'), true);
+
+  const count = await service.deleteAllRemoteData('google', 'tok');
+  assert.equal(count, 3);
+  assert.deepEqual(deletedIds, ['snap-1', 'extra-1', 'extra-2']);
+  assert.equal(await service.isRemoteUnchanged('google', 'tok'), false);
+
+  // Empty appDataFolder returns 0 cleanly
+  globalThis.fetch = (): Promise<Response> =>
+    Promise.resolve(new Response(JSON.stringify({ files: [] }), { status: 200 }));
+  assert.equal(await service.deleteAllRemoteData('google', 'tok'), 0);
+
+  // 401 surfaces AuthError
+  globalThis.fetch = (): Promise<Response> =>
+    Promise.resolve(new Response('Unauthorized', { status: 401 }));
+  await assert.rejects(
+    () => service.deleteAllRemoteData('google', 'tok'),
+    (err: unknown) => err instanceof AuthError && err.reason === 'expired'
+  );
+});
+
+test('DriveSyncService distinguishes AuthError (401/403 scope) from retryable 403 rateLimitExceeded and supports isRemoteUnchanged + skipPrecheck/skipRevisionPrune', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  // 1. 401 -> AuthError('expired'); 403 permission -> AuthError('insufficient_scope')
+  globalThis.fetch = (): Promise<Response> =>
+    Promise.resolve(new Response('Unauthorized', { status: 401 }));
+  const service = new DriveSyncService();
+  await assert.rejects(
+    () => service.prepareSync('google', 'tok', makeSnapshot()),
+    (err: unknown) => err instanceof AuthError && err.reason === 'expired'
+  );
+
+  globalThis.fetch = (): Promise<Response> =>
+    Promise.resolve(new Response('Forbidden insufficientPermissions', { status: 403 }));
+  await assert.rejects(
+    () => service.prepareSync('google', 'tok', makeSnapshot()),
+    (err: unknown) => err instanceof AuthError && err.reason === 'insufficient_scope'
+  );
+
+  // 2. 403 rateLimitExceeded -> retryable Error (NOT AuthError, NOT NonRetryableError)
+  let rateAttempts = 0;
+  globalThis.fetch = (input: string | URL | Request): Promise<Response> => {
+    const url = resolveFetchUrl(input);
+    if (url.includes('habits-snapshot.bin')) {
+      rateAttempts += 1;
+      if (rateAttempts === 1) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ error: { errors: [{ reason: 'userRateLimitExceeded' }] } }),
+            { status: 403 }
+          )
+        );
+      }
+    }
+    return Promise.resolve(new Response(JSON.stringify({ files: [] }), { status: 200 }));
+  };
+  const recoveredPrep = await service.prepareSync('google', 'tok', makeSnapshot());
+  assert.equal(rateAttempts, 2);
+  assert.equal(recoveredPrep.status, 'needs-upload-confirm');
+
+  // 3. isRemoteUnchanged + confirmAndUpload skipPrecheck / skipRevisionPrune
+  const serviceFast = new DriveSyncService();
+  const snap = makeSnapshot();
+  let mediaDownloadCount = 0;
+  let revisionsListCount = 0;
+  let metaQueryCount = 0;
+  let remoteVersion = '10';
+  let remoteModified = '2026-12-01T10:00:00Z';
+
+  globalThis.fetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = resolveFetchUrl(input);
+    const method = init?.method ?? 'GET';
+    if (method === 'GET' && url.includes('spaces=appDataFolder')) {
+      metaQueryCount += 1;
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            files: [
+              {
+                id: 'file-fast',
+                name: 'habits-snapshot.bin',
+                version: remoteVersion,
+                modifiedTime: remoteModified,
+              },
+            ],
+          }),
+          { status: 200 }
+        )
+      );
+    }
+    if (method === 'GET' && url.includes('alt=media')) {
+      mediaDownloadCount += 1;
+      return Promise.resolve(
+        new Response(new Uint8Array(SnapshotCodec.pack(snap)), { status: 200 })
+      );
+    }
+    if (method === 'PATCH' && url.includes('/upload/drive/v3/files/file-fast')) {
+      remoteVersion = '11';
+      remoteModified = '2026-12-01T10:05:00Z';
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            id: 'file-fast',
+            version: remoteVersion,
+            modifiedTime: remoteModified,
+          }),
+          { status: 200 }
+        )
+      );
+    }
+    if (method === 'GET' && url.includes('/revisions')) {
+      revisionsListCount += 1;
+      return Promise.resolve(new Response(JSON.stringify({ revisions: [] }), { status: 200 }));
+    }
+    return Promise.reject(new Error(`Unexpected: ${method} ${url}`));
+  };
+
+  // Before any sync, remote unchanged is false
+  assert.equal(await serviceFast.isRemoteUnchanged('google', 'tok'), false);
+
+  // Sync up-to-date caches remote metadata
+  const upToDate = await serviceFast.prepareSync('google', 'tok', snap);
+  assert.equal(upToDate.status, 'up-to-date');
+  assert.equal(mediaDownloadCount, 1);
+
+  // Matching version + modifiedTime returns true without alt=media download
+  assert.equal(await serviceFast.isRemoteUnchanged('google', 'tok'), true);
+  assert.equal(mediaDownloadCount, 1);
+
+  // Upload with skipPrecheck + skipRevisionPrune skips precheck metadata query and revision pruning
+  const localUpdated = makeSnapshot({
+    habits: [{ ...snap.habits[0], name: 'Updated Fast', updatedAt: 9999 }],
+  });
+  const prepUpload = await serviceFast.prepareSync('google', 'tok', localUpdated);
+  const metaBeforeUpload = metaQueryCount;
+  await serviceFast.confirmAndUpload('google', 'tok', prepUpload, {
+    skipPrecheck: true,
+    skipRevisionPrune: true,
+  });
+  assert.equal(metaQueryCount, metaBeforeUpload);
+  assert.equal(revisionsListCount, 0);
+
+  // Cached metadata was updated from upload response, so isRemoteUnchanged is still true
+  assert.equal(await serviceFast.isRemoteUnchanged('google', 'tok'), true);
+
+  // Remote change invalidates isRemoteUnchanged; resetUploadCache clears metadata too
+  remoteVersion = '12';
+  assert.equal(await serviceFast.isRemoteUnchanged('google', 'tok'), false);
+  serviceFast.resetUploadCache();
+  assert.equal(await serviceFast.isRemoteUnchanged('google', 'tok'), false);
 });

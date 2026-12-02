@@ -1,5 +1,6 @@
 import { For, JSX, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { Portal } from 'solid-js/web';
+import { HabitBadge as HabitBadgeType } from '../../types/domain';
 import { HabitBadge } from '../HabitBadge';
 import { CheckIcon, ChevronDownIcon } from '../Icons';
 import { computeClampedPopoverPosition, usePopoverDismiss } from './use-popover-dismiss';
@@ -9,6 +10,7 @@ export interface SelectOption<T extends string | number> {
   label: string;
   hint?: string;
   dotColor?: string;
+  dotBadge?: HabitBadgeType;
 }
 
 interface SelectProps<T extends string | number> {
@@ -104,7 +106,7 @@ export function Select<T extends string | number>(props: SelectProps<T>): JSX.El
             >
               <span class="flex min-w-0 items-center gap-2.5">
                 <Show when={option.dotColor}>
-                  {(dot) => <HabitBadge appearanceRaw={dot()} size="xs" />}
+                  {(dot) => <HabitBadge color={dot()} badge={option.dotBadge} size="xs" />}
                 </Show>
                 <span class="truncate font-medium">{option.label}</span>
                 <Show when={option.hint}>
@@ -136,7 +138,7 @@ export function Select<T extends string | number>(props: SelectProps<T>): JSX.El
       >
         <span class="flex min-w-0 items-center gap-2">
           <Show when={selectedOption()?.dotColor}>
-            {(dot) => <HabitBadge appearanceRaw={dot()} size="xs" />}
+            {(dot) => <HabitBadge color={dot()} badge={selectedOption()?.dotBadge} size="xs" />}
           </Show>
           <span class="truncate">{selectedOption()?.label ?? ''}</span>
         </span>

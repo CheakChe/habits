@@ -13,9 +13,10 @@ import { DEFAULT_REMINDER_PREFERENCES } from '../../src/utils/reminder-planner';
 const TODAY = CivilCalendar.fromLocalDate(2026, 11, 25);
 
 const BASE_HABIT: Habit = {
-  id: 1,
+  id: 'h-1',
   name: 'Meditation',
-  color: '#3B82F6|icon:sparkles',
+  color: '#3B82F6',
+  badge: { kind: 'icon', id: 'sparkles' },
   weekdays: 0x7f,
   weeklyTarget: null,
   dailyTarget: null,
@@ -27,7 +28,7 @@ const BASE_HABIT: Habit = {
 };
 
 const BASE_TASK: Task = {
-  id: 10,
+  id: 't-10',
   title: 'Review budget',
   note: 'Check expenses',
   dueDay: TODAY,
@@ -82,6 +83,8 @@ describe('HabitModal', () => {
     expect(onSave).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'Hydrate',
+        color: '#3B82F6',
+        badge: { kind: 'none' },
         dailyTarget: 2.5,
         unit: 'L',
       })
@@ -131,13 +134,16 @@ describe('HabitModal', () => {
       />
     ));
 
-    // Switch badge tabs: Icons -> Emoji -> Color Dot
+    // Switch badge tabs: Icons -> Emoji (including arbitrary Unicode ZWJ emoji input) -> Color Dot
     fireEvent.click(screen.getByRole('button', { name: /^icons$/i }));
     const iconButtons = screen.getAllByRole('button', { name: /^icon /i });
     fireEvent.click(iconButtons[1]);
     fireEvent.click(screen.getByRole('button', { name: /^emoji$/i }));
     const emojiButtons = screen.getAllByRole('button', { name: /^emoji /i });
     fireEvent.click(emojiButtons[1]);
+    const customEmojiInput = screen.getByLabelText<HTMLInputElement>(/custom emoji/i);
+    fireEvent.input(customEmojiInput, { target: { value: '🏃‍♀️' } });
+    expect(customEmojiInput.value).toBe('🏃‍♀️');
 
     // Color swatch & hex input validation
     const hexInput = screen.getByLabelText(/hex color code/i);
@@ -345,9 +351,13 @@ describe('SyncConfirmModal & AccountModal', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
-  it('AccountModal triggers Google reconnect, revisions, reminders, export, import, and switch to entry', async () => {
+  it('AccountModal triggers Google reconnect, auto-sync switch, revisions, reminders, export, import, and switch to entry', async () => {
     const onClose = vi.fn();
-    const onConnectGoogle = vi.fn().mockResolvedValue(undefined);
+    const onToggleAutoSync = vi.fn();
+    const onConnectGoogle = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Popup blocked'))
+      .mockResolvedValueOnce(undefined);
     const onSwitchToEntry = vi.fn().mockResolvedValue(undefined);
     const onOpenRevisions = vi.fn().mockResolvedValue(undefined);
     const onOpenReminders = vi.fn();
@@ -369,6 +379,10 @@ describe('SyncConfirmModal & AccountModal', () => {
           mode="google"
           hasGoogleToken={false}
           googleEmail="alex@example.com"
+          autoSyncEnabled={true}
+          driveDirty={true}
+          driveLastSyncedAt={null}
+          onToggleAutoSync={onToggleAutoSync}
           onClose={onClose}
           onConnectGoogle={onConnectGoogle}
           onSwitchToEntry={onSwitchToEntry}
@@ -380,8 +394,22 @@ describe('SyncConfirmModal & AccountModal', () => {
       ));
 
       expect(screen.getByText('alex@example.com')).toBeInTheDocument();
+      expect(screen.getByText('Pending')).toBeInTheDocument();
+
+      const autoSyncSwitch = screen.getByRole('switch', { name: /automatic drive sync/i });
+      expect(autoSyncSwitch).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(autoSyncSwitch);
+      expect(onToggleAutoSync).toHaveBeenCalledWith(false);
+
+      // Reconnect failure renders inline alert without closing the modal
       fireEvent.click(screen.getByRole('button', { name: /reconnect \(alex@example\.com\)/i }));
-      await waitFor(() => expect(onConnectGoogle).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Popup blocked'));
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Reconnect success closes modal
+      fireEvent.click(screen.getByRole('button', { name: /reconnect \(alex@example\.com\)/i }));
+      await waitFor(() => expect(onConnectGoogle).toHaveBeenCalledTimes(2));
+      expect(onClose).toHaveBeenCalledTimes(1);
 
       fireEvent.click(screen.getByRole('button', { name: /version history/i }));
       expect(onOpenRevisions).toHaveBeenCalledTimes(1);
@@ -412,6 +440,88 @@ describe('SyncConfirmModal & AccountModal', () => {
       createObjSpy.mockRestore();
       revokeObjSpy.mockRestore();
     }
+  });
+
+  it('AccountModal supports Reset & Clear Data inline confirmation, cloud checkboxes, and error handling', async () => {
+    const onClose = vi.fn();
+    const onClearAllData = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Drive delete failed'))
+      .mockResolvedValue(undefined);
+
+    const { unmount } = render(() => (
+      <AccountModal
+        open={true}
+        mode="google"
+        hasGoogleToken={true}
+        googleEmail="alex@example.com"
+        onClose={onClose}
+        onConnectGoogle={() => Promise.resolve()}
+        onSwitchToEntry={() => Promise.resolve()}
+        onExportBackup={() => Promise.resolve({ filename: 'a.bin', bytes: new Uint8Array([1]) })}
+        onImportBackup={() => Promise.resolve()}
+        onClearAllData={onClearAllData}
+      />
+    ));
+
+    // Open confirmation panel
+    fireEvent.click(screen.getByRole('button', { name: /reset & clear data/i }));
+    expect(screen.getByText(/confirm data reset/i)).toBeInTheDocument();
+
+    // Cancel closes confirmation without invoking callback
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(screen.queryByText(/confirm data reset/i)).not.toBeInTheDocument();
+
+    // Re-open, toggle both Drive & Calendar checkboxes, and trigger failure
+    fireEvent.click(screen.getByRole('button', { name: /reset & clear data/i }));
+    const driveCheckbox = screen.getByRole('checkbox', {
+      name: /also delete google drive snapshot/i,
+    });
+    const calendarCheckbox = screen.getByRole('checkbox', {
+      name: /also delete habits reminders calendar/i,
+    });
+    expect(driveCheckbox).not.toBeChecked();
+    expect(calendarCheckbox).not.toBeChecked();
+
+    fireEvent.click(driveCheckbox);
+    fireEvent.click(calendarCheckbox);
+    fireEvent.click(screen.getByRole('button', { name: /^clear data$/i }));
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Drive delete failed'));
+    expect(onClearAllData).toHaveBeenNthCalledWith(1, {
+      includeDrive: true,
+      includeCalendar: true,
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Retry succeeds and closes modal
+    fireEvent.click(screen.getByRole('button', { name: /^clear data$/i }));
+    await waitFor(() => expect(onClearAllData).toHaveBeenCalledTimes(2));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // Guest mode does not show Google cloud checkboxes
+    const onGuestClear = vi.fn().mockResolvedValue(undefined);
+    render(() => (
+      <AccountModal
+        open={true}
+        mode="guest"
+        hasGoogleToken={false}
+        googleEmail={null}
+        onClose={onClose}
+        onConnectGoogle={() => Promise.resolve()}
+        onSwitchToEntry={() => Promise.resolve()}
+        onExportBackup={() => Promise.resolve({ filename: 'a.bin', bytes: new Uint8Array([1]) })}
+        onImportBackup={() => Promise.resolve()}
+        onClearAllData={onGuestClear}
+      />
+    ));
+    fireEvent.click(screen.getByRole('button', { name: /reset & clear data/i }));
+    expect(screen.queryByRole('checkbox', { name: /google drive/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^clear data$/i }));
+    await waitFor(() =>
+      expect(onGuestClear).toHaveBeenCalledWith({ includeDrive: false, includeCalendar: false })
+    );
   });
 });
 

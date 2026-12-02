@@ -10,7 +10,7 @@ interface ResilienceSectionProps {
   effectiveRangeStart: number;
   effectiveRangeEnd: number;
   rangeLabel: string;
-  onSelectHabitFilter: (filter: 'all' | number[]) => void;
+  onSelectHabitFilter: (filter: 'all' | string[]) => void;
 }
 
 function matrixCellTone(
@@ -152,7 +152,7 @@ export function ResilienceSection(props: ResilienceSectionProps): JSX.Element {
                       class="-mx-2 flex w-full cursor-pointer flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg px-2 py-3 text-left transition-colors hover:bg-white/[0.02] sm:flex-nowrap"
                     >
                       <div class="flex min-w-0 flex-1 items-center gap-2.5">
-                        <HabitBadge appearanceRaw={item.habit.color} size="xs" />
+                        <HabitBadge color={item.habit.color} badge={item.habit.badge} size="xs" />
                         <span class="truncate text-sm font-medium text-ink">{item.habit.name}</span>
                       </div>
                       <div class="shrink-0 space-x-2 text-right font-mono text-xs tabular-nums">
@@ -247,7 +247,7 @@ export function ResilienceSection(props: ResilienceSectionProps): JSX.Element {
                         onClick={() => props.onSelectHabitFilter([row.habit.id])}
                         class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden text-left hover:underline"
                       >
-                        <HabitBadge appearanceRaw={row.habit.color} size="xs" />
+                        <HabitBadge color={row.habit.color} badge={row.habit.badge} size="xs" />
                         <span class="min-w-0 truncate text-xs font-medium text-ink">
                           {row.habit.name}
                         </span>
@@ -323,7 +323,7 @@ export function ResilienceSection(props: ResilienceSectionProps): JSX.Element {
                           class="flex w-full max-w-full min-w-0 cursor-pointer items-center gap-2 overflow-hidden text-left hover:underline"
                           title={row.habit.name}
                         >
-                          <HabitBadge appearanceRaw={row.habit.color} size="xs" />
+                          <HabitBadge color={row.habit.color} badge={row.habit.badge} size="xs" />
                           <span class="min-w-0 truncate text-xs font-medium text-ink">
                             {row.habit.name}
                           </span>
@@ -467,7 +467,11 @@ export function ResilienceSection(props: ResilienceSectionProps): JSX.Element {
                       <li class="space-y-1.5">
                         <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div class="flex min-w-0 items-center gap-2">
-                            <HabitBadge appearanceRaw={item.habit.color} size="xs" />
+                            <HabitBadge
+                              color={item.habit.color}
+                              badge={item.habit.badge}
+                              size="xs"
+                            />
                             <span class="truncate font-medium text-ink">{item.habit.name}</span>
                           </div>
                           <span class="font-mono text-ink-subtle tabular-nums">
@@ -546,7 +550,7 @@ export function ResilienceSection(props: ResilienceSectionProps): JSX.Element {
                 <li class="flex flex-col justify-between gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:px-6">
                   <div class="min-w-0 space-y-0.5">
                     <div class="flex min-w-0 items-center gap-2">
-                      <HabitBadge appearanceRaw={imp.habit.color} size="xs" />
+                      <HabitBadge color={imp.habit.color} badge={imp.habit.badge} size="xs" />
                       <span class="min-w-0 truncate text-sm font-medium text-ink">
                         {imp.habit.name}
                       </span>

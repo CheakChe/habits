@@ -117,7 +117,7 @@ export function NotesInsightsSection(props: NotesInsightsSectionProps): JSX.Elem
                 >
                   <div class="min-w-0 flex-1 space-y-1">
                     <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                      <HabitBadge appearanceRaw={entry.habitColor} size="xs" />
+                      <HabitBadge color={entry.habitColor} badge={entry.habitBadge} size="xs" />
                       <span class="font-medium text-ink">{entry.habitName}</span>
                       <span class="text-ink-dim">·</span>
                       <span class="font-mono text-ink-subtle">

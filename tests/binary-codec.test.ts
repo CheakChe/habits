@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BackupService } from '../src/sync/backup-service';
-import { IdTable } from '../src/sync/id-table';
 import { SnapshotBytes } from '../src/sync/snapshot-bytes';
 import { SnapshotCodec } from '../src/sync/snapshot-codec';
 import { SnapshotMerger } from '../src/sync/snapshot-merger';
@@ -65,7 +64,7 @@ test('SnapshotBytes and SnapshotReader round-trip primitives, varints, UTF-8, an
   assert.throws(() => writer.writeVarInt(1.25));
 });
 
-test('StringTable and IdTable deduplicate entries and validate indices and positive IDs', () => {
+test('StringTable deduplicates entries and validates indices', () => {
   const strings = new StringTable();
   const s0 = strings.intern('Run');
   const s1 = strings.intern('Read');
@@ -76,23 +75,13 @@ test('StringTable and IdTable deduplicate entries and validate indices and posit
   assert.equal(strings.get(1), 'Read');
   assert.throws(() => strings.get(-1));
   assert.throws(() => strings.get(2));
-
-  const ids = new IdTable();
-  assert.equal(ids.intern(42), 0);
-  assert.equal(ids.intern(7), 1);
-  assert.equal(ids.intern(42), 0);
-  assert.equal(ids.get(0), 42);
-  assert.throws(() => ids.intern(0));
-  assert.throws(() => ids.intern(-5));
-  assert.throws(() => ids.intern(1.5));
-  assert.throws(() => ids.get(5));
 });
 
 test('SnapshotCodec produces deterministic bytes regardless of input ordering and handles Unicode & sparse days', () => {
   const snapA: DomainSnapshot = {
     habits: [
       {
-        id: 5,
+        id: 'h-5',
         name: 'Вода 💧',
         color: '#14B8A6',
         weekdays: 127,
@@ -103,7 +92,7 @@ test('SnapshotCodec produces deterministic bytes regardless of input ordering an
         updatedAt: 5100,
       },
       {
-        id: 2,
+        id: 'h-2',
         name: 'Reading',
         color: '#3B82F6',
         weekdays: 0b0011111,
@@ -115,17 +104,17 @@ test('SnapshotCodec produces deterministic bytes regardless of input ordering an
       },
     ],
     checkins: [
-      { habitId: 2, dayIndex: 20100, done: true, updatedAt: 6000 },
-      { habitId: 2, dayIndex: 19895, done: false, updatedAt: 3500 }, // minDay before startDay & updatedAt < createdAt
-      { habitId: 5, dayIndex: 20000, done: true, updatedAt: 5050 },
+      { habitId: 'h-2', dayIndex: 20100, done: true, updatedAt: 6000 },
+      { habitId: 'h-2', dayIndex: 19895, done: false, updatedAt: 3500 }, // minDay before startDay & updatedAt < createdAt
+      { habitId: 'h-5', dayIndex: 20000, done: true, updatedAt: 5050 },
     ],
     notes: [
-      { habitId: 5, dayIndex: 20000, text: 'Отличное утро', updatedAt: 5060 },
-      { habitId: 2, dayIndex: 19910, text: 'Chapter 1', updatedAt: 4200 },
+      { habitId: 'h-5', dayIndex: 20000, text: 'Отличное утро', updatedAt: 5060 },
+      { habitId: 'h-2', dayIndex: 19910, text: 'Chapter 1', updatedAt: 4200 },
     ],
     tasks: [
       {
-        id: 9,
+        id: 't-9',
         title: 'Task 9',
         note: 'Details',
         dueDay: null,
@@ -138,7 +127,7 @@ test('SnapshotCodec produces deterministic bytes regardless of input ordering an
         updatedAt: 7000,
       },
       {
-        id: 1,
+        id: 't-1',
         title: 'Task 1',
         note: '',
         dueDay: 20050,
@@ -171,75 +160,58 @@ test('SnapshotCodec produces deterministic bytes regardless of input ordering an
   assert.equal(unpacked.notes.length, 2);
 });
 
-test('SnapshotCodec backward-compatibly unpacks v1 snapshots and rejects invalid headers/versions/trailing bytes', () => {
-  // Hand-craft a minimal valid v1 snapshot with 0 habits, 0 notes, 1 task (without deletedAt byte)
-  const stringTable = new StringTable();
-  const idTable = new IdTable();
-  const titleIdx = stringTable.intern('Legacy v1 task');
-  const noteIdx = stringTable.intern('Legacy note');
-  const taskIdIdx = idTable.intern(1);
-
-  const body = new SnapshotBytes(128);
-  body.writeUint8(0x48); // H
-  body.writeUint8(0x42); // B
-  body.writeUint8(0x54); // T
-  body.writeUint8(0x31); // 1
-  body.writeUint8(1); // version = 1
-  stringTable.writeTo(body);
-  idTable.writeTo(body);
-  body.writeVarUint(0); // habits
-  body.writeVarUint(0); // notes
-  body.writeVarUint(1); // tasks
-  body.writeVarUint(taskIdIdx);
-  body.writeVarUint(titleIdx);
-  body.writeVarUint(noteIdx);
-  body.writeUint8(0); // hasDueDay = 0
-  body.writeUint8(1); // done = 1
-  const updatedAtMs = new Date(2026, 10, 15, 12, 0, 0).getTime();
-  body.writeFloat64(1000); // createdAt
-  body.writeFloat64(updatedAtMs); // updatedAt
-
-  const payload = body.toUint8Array();
-  const checksum = SnapshotBytes.computeChecksum(payload);
-  const v1Snapshot = new SnapshotBytes(payload.byteLength + 4);
-  v1Snapshot.writeBytes(payload);
-  v1Snapshot.writeUint32BE(checksum);
-
-  const unpackedV1 = SnapshotCodec.unpack(v1Snapshot.toUint8Array());
-  assert.equal(unpackedV1.tasks.length, 1);
-  assert.deepEqual(unpackedV1.tasks[0], {
-    id: 1,
-    title: 'Legacy v1 task',
-    note: 'Legacy note',
-    dueDay: null,
-    done: true,
-    status: 'done',
-    completedDay: CivilCalendar.fromTimestamp(updatedAtMs),
-    repeatable: false,
-    deletedAt: null,
-    createdAt: 1000,
-    updatedAt: updatedAtMs,
+test('SnapshotCodec rejects invalid headers, non-v13 versions, bad checksums, and trailing bytes', () => {
+  const packed = SnapshotCodec.pack({
+    habits: [],
+    checkins: [],
+    notes: [],
+    tasks: [
+      {
+        id: 't-1',
+        title: 'Task v13',
+        note: 'Details',
+        dueDay: null,
+        done: true,
+        status: 'done',
+        completedDay: CivilCalendar.fromLocalDate(2026, 11, 15),
+        repeatable: false,
+        deletedAt: null,
+        createdAt: 1000,
+        updatedAt: 2000,
+      },
+    ],
   });
+  assert.equal(packed[4], 13);
 
-  // Unsupported version 99 with valid checksum
-  const badVerPayload = payload.slice();
-  badVerPayload[4] = 99;
-  const badVerFrame = new SnapshotBytes(badVerPayload.byteLength + 4);
-  badVerFrame.writeBytes(badVerPayload);
-  badVerFrame.writeUint32BE(SnapshotBytes.computeChecksum(badVerPayload));
-  assert.throws(
-    () => SnapshotCodec.unpack(badVerFrame.toUint8Array()),
-    /Unsupported snapshot version/
-  );
+  const payload = packed.subarray(0, packed.byteLength - 4);
+
+  const frameWithChecksum = (inner: Uint8Array): Uint8Array => {
+    const out = new SnapshotBytes(inner.byteLength + 4);
+    out.writeBytes(inner);
+    out.writeUint32BE(SnapshotBytes.computeChecksum(inner));
+    return out.toUint8Array();
+  };
+
+  // Unsupported versions (12 and 99) with valid checksum
+  for (const ver of [12, 99]) {
+    const badVerPayload = payload.slice();
+    badVerPayload[4] = ver;
+    assert.throws(
+      () => SnapshotCodec.unpack(frameWithChecksum(badVerPayload)),
+      /Unsupported snapshot version/
+    );
+  }
+
+  // Bad checksum
+  const badCrc = packed.slice();
+  badCrc[badCrc.byteLength - 1] ^= 0xff;
+  assert.throws(() => SnapshotCodec.unpack(badCrc), /checksum/i);
 
   // Bad magic header with valid checksum
   const badMagicPayload = payload.slice();
   badMagicPayload[0] = 0x58;
-  const badMagicFrame = new SnapshotBytes(badMagicPayload.byteLength + 4);
-  badMagicFrame.writeBytes(badMagicPayload);
-  badMagicFrame.writeUint32BE(SnapshotBytes.computeChecksum(badMagicPayload));
   assert.throws(
-    () => SnapshotCodec.unpack(badMagicFrame.toUint8Array()),
+    () => SnapshotCodec.unpack(frameWithChecksum(badMagicPayload)),
     /Invalid snapshot header magic/
   );
 
@@ -247,18 +219,17 @@ test('SnapshotCodec backward-compatibly unpacks v1 snapshots and rejects invalid
   const trailingPayload = new SnapshotBytes(payload.byteLength + 1);
   trailingPayload.writeBytes(payload);
   trailingPayload.writeUint8(0xaa);
-  const trailingBytes = trailingPayload.toUint8Array();
-  const trailingFrame = new SnapshotBytes(trailingBytes.byteLength + 4);
-  trailingFrame.writeBytes(trailingBytes);
-  trailingFrame.writeUint32BE(SnapshotBytes.computeChecksum(trailingBytes));
-  assert.throws(() => SnapshotCodec.unpack(trailingFrame.toUint8Array()), /Trailing unread bytes/);
+  assert.throws(
+    () => SnapshotCodec.unpack(frameWithChecksum(trailingPayload.toUint8Array())),
+    /Trailing unread bytes/
+  );
 });
 
 test('SnapshotMerger is idempotent and preserves remote edits when remote.updatedAt is newer', () => {
   const local: DomainSnapshot = {
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Local Older',
         color: '#3B82F6',
         weekdays: 127,
@@ -269,11 +240,11 @@ test('SnapshotMerger is idempotent and preserves remote edits when remote.update
         updatedAt: 200,
       },
     ],
-    checkins: [{ habitId: 1, dayIndex: 20000, done: true, updatedAt: 250 }],
-    notes: [{ habitId: 1, dayIndex: 20000, text: 'Local old note', updatedAt: 250 }],
+    checkins: [{ habitId: 'h-1', dayIndex: 20000, done: true, updatedAt: 250 }],
+    notes: [{ habitId: 'h-1', dayIndex: 20000, text: 'Local old note', updatedAt: 250 }],
     tasks: [
       {
-        id: 1,
+        id: 't-1',
         title: 'Local active',
         note: '',
         dueDay: 20001,
@@ -291,7 +262,7 @@ test('SnapshotMerger is idempotent and preserves remote edits when remote.update
   const remote: DomainSnapshot = {
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Remote Newer',
         color: '#22C55E',
         weekdays: 127,
@@ -302,11 +273,11 @@ test('SnapshotMerger is idempotent and preserves remote edits when remote.update
         updatedAt: 500,
       },
     ],
-    checkins: [{ habitId: 1, dayIndex: 20000, done: false, updatedAt: 450 }],
-    notes: [{ habitId: 1, dayIndex: 20000, text: 'Remote new note', updatedAt: 450 }],
+    checkins: [{ habitId: 'h-1', dayIndex: 20000, done: false, updatedAt: 450 }],
+    notes: [{ habitId: 'h-1', dayIndex: 20000, text: 'Remote new note', updatedAt: 450 }],
     tasks: [
       {
-        id: 1,
+        id: 't-1',
         title: 'Remote deleted',
         note: '',
         dueDay: 20001,
@@ -343,7 +314,7 @@ test('BackupService builds dated filenames, exports binary snapshots, and safely
   const localSnap: DomainSnapshot = {
     habits: [
       {
-        id: 1,
+        id: 'h-local',
         name: 'Local Habit',
         color: '#3B82F6',
         weekdays: 127,
@@ -362,8 +333,8 @@ test('BackupService builds dated filenames, exports binary snapshots, and safely
   const backupSnap: DomainSnapshot = {
     habits: [
       {
-        id: 1,
-        name: 'Backup Colliding Habit',
+        id: 'h-backup',
+        name: 'Backup Distinct Habit',
         color: '#22C55E',
         weekdays: 127,
         weeklyTarget: 4,
@@ -373,11 +344,11 @@ test('BackupService builds dated filenames, exports binary snapshots, and safely
         updatedAt: 500,
       },
     ],
-    checkins: [{ habitId: 1, dayIndex: today, done: true, updatedAt: 500 }],
+    checkins: [{ habitId: 'h-backup', dayIndex: today, done: true, updatedAt: 500 }],
     notes: [],
     tasks: [
       {
-        id: 1,
+        id: 't-backup',
         title: 'Backup task',
         note: '',
         dueDay: today,
@@ -403,51 +374,12 @@ test('BackupService builds dated filenames, exports binary snapshots, and safely
   assert.throws(() => BackupService.importBytes(localSnap, new Uint8Array([9, 9, 9])));
 });
 
-test('SnapshotCodec backward-compatibly unpacks v5 habit records with weeklyTarget: null', () => {
-  const stringTable = new StringTable();
-  const idTable = new IdTable();
-  const nameIdx = stringTable.intern('Legacy v5 habit');
-  const colorIdx = stringTable.intern('#3B82F6');
-  const idIdx = idTable.intern(1);
-
-  const body = new SnapshotBytes(128);
-  body.writeUint8(0x48); // H
-  body.writeUint8(0x42); // B
-  body.writeUint8(0x54); // T
-  body.writeUint8(0x31); // 1
-  body.writeUint8(5); // version = 5
-  stringTable.writeTo(body);
-  idTable.writeTo(body);
-  body.writeVarUint(1); // 1 habit
-  body.writeVarUint(idIdx);
-  body.writeVarUint(nameIdx);
-  body.writeVarUint(colorIdx);
-  body.writeUint8(127); // weekdays
-  body.writeVarInt(20770); // startDay
-  body.writeUint8(0); // archivedAt = null
-  body.writeFloat64(1000); // createdAt
-  body.writeFloat64(2000); // updatedAt
-  body.writeVarUint(0); // checkins count
-  body.writeVarUint(0); // notes count
-  body.writeVarUint(0); // tasks count
-
-  const payload = body.toUint8Array();
-  const frame = new SnapshotBytes(payload.byteLength + 4);
-  frame.writeBytes(payload);
-  frame.writeUint32BE(SnapshotBytes.computeChecksum(payload));
-
-  const unpacked = SnapshotCodec.unpack(frame.toUint8Array());
-  assert.equal(unpacked.habits.length, 1);
-  assert.equal(unpacked.habits[0].weeklyTarget, null);
-  assert.equal(unpacked.habits[0].name, 'Legacy v5 habit');
-});
-
-test('SnapshotCodec v7 encodes/decodes scheduleHistory deterministically, omits single-period history, and unpacks v6 cleanly', () => {
+test('SnapshotCodec encodes/decodes scheduleHistory deterministically and omits single-period history', () => {
   const baseDay = CivilCalendar.fromLocalDate(2026, 11, 2);
   const snapA: DomainSnapshot = {
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Versioned Habit',
         color: '#3B82F6',
         weekdays: 0b0010101,
@@ -466,7 +398,7 @@ test('SnapshotCodec v7 encodes/decodes scheduleHistory deterministically, omits 
         ],
       },
       {
-        id: 2,
+        id: 'h-2',
         name: 'Single Schedule Habit',
         color: '#22C55E',
         weekdays: 127,
@@ -495,7 +427,7 @@ test('SnapshotCodec v7 encodes/decodes scheduleHistory deterministically, omits 
         ],
       },
       {
-        id: 2,
+        id: 'h-2',
         name: 'Single Schedule Habit',
         color: '#22C55E',
         weekdays: 127,
@@ -519,55 +451,15 @@ test('SnapshotCodec v7 encodes/decodes scheduleHistory deterministically, omits 
     { fromDay: baseDay + 14, weekdays: 0b0010101, weeklyTarget: null },
   ]);
   assert.equal('scheduleHistory' in unpacked.habits[1], false);
-
-  // Hand-craft a v6 snapshot (includes weeklyTarget byte, no scheduleHistory field)
-  const stringTable = new StringTable();
-  const idTable = new IdTable();
-  const nameIdx = stringTable.intern('Legacy v6 habit');
-  const colorIdx = stringTable.intern('#A855F7');
-  const idIdx = idTable.intern(7);
-
-  const body = new SnapshotBytes(128);
-  body.writeUint8(0x48);
-  body.writeUint8(0x42);
-  body.writeUint8(0x54);
-  body.writeUint8(0x31);
-  body.writeUint8(6); // version = 6
-  stringTable.writeTo(body);
-  idTable.writeTo(body);
-  body.writeVarUint(1);
-  body.writeVarUint(idIdx);
-  body.writeVarUint(nameIdx);
-  body.writeVarUint(colorIdx);
-  body.writeUint8(0b0011111); // weekdays
-  body.writeUint8(3); // weeklyTarget
-  body.writeVarInt(baseDay); // startDay
-  body.writeUint8(0); // archivedAt = null
-  body.writeFloat64(1000);
-  body.writeFloat64(2000);
-  body.writeVarUint(0); // checkins
-  body.writeVarUint(0); // notes
-  body.writeVarUint(0); // tasks
-
-  const payload = body.toUint8Array();
-  const frame = new SnapshotBytes(payload.byteLength + 4);
-  frame.writeBytes(payload);
-  frame.writeUint32BE(SnapshotBytes.computeChecksum(payload));
-
-  const unpackedV6 = SnapshotCodec.unpack(frame.toUint8Array());
-  assert.equal(unpackedV6.habits.length, 1);
-  assert.equal(unpackedV6.habits[0].weeklyTarget, 3);
-  assert.equal(unpackedV6.habits[0].weekdays, 0b0011111);
-  assert.equal('scheduleHistory' in unpackedV6.habits[0], false);
 });
 
-test('SnapshotCodec v8 round-trips measured habits, versioned dailyTarget, checkin values, and reads v7 snapshots', () => {
+test('SnapshotCodec round-trips measured habits, versioned dailyTarget, and checkin values', () => {
   const baseDay = CivilCalendar.fromLocalDate(2026, 11, 1);
 
   const snap: DomainSnapshot = {
     habits: [
       {
-        id: 10,
+        id: 'h-10',
         name: 'Meditation',
         color: '#3B82F6',
         weekdays: 0b1111111,
@@ -584,7 +476,7 @@ test('SnapshotCodec v8 round-trips measured habits, versioned dailyTarget, check
         ],
       },
       {
-        id: 11,
+        id: 'h-11',
         name: 'Running',
         color: '#22C55E',
         weekdays: 0b1111111,
@@ -597,7 +489,7 @@ test('SnapshotCodec v8 round-trips measured habits, versioned dailyTarget, check
         updatedAt: 2000,
       },
       {
-        id: 12,
+        id: 'h-12',
         name: 'Reverted Habit',
         color: '#F59E0B',
         weekdays: 0b1111111,
@@ -614,7 +506,7 @@ test('SnapshotCodec v8 round-trips measured habits, versioned dailyTarget, check
         ],
       },
       {
-        id: 13,
+        id: 'h-13',
         name: 'Plain Checkoff',
         color: '#A855F7',
         weekdays: 0b0011111,
@@ -626,11 +518,11 @@ test('SnapshotCodec v8 round-trips measured habits, versioned dailyTarget, check
       },
     ],
     checkins: [
-      { habitId: 10, dayIndex: baseDay, done: true, value: 15, updatedAt: 1100 },
-      { habitId: 10, dayIndex: baseDay + 1, done: false, value: 10.5, updatedAt: 1200 },
-      { habitId: 10, dayIndex: baseDay + 7, done: true, value: 32.25, updatedAt: 3100 },
-      { habitId: 11, dayIndex: baseDay + 2, done: false, updatedAt: 2100 },
-      { habitId: 13, dayIndex: baseDay, done: true, updatedAt: 1600 },
+      { habitId: 'h-10', dayIndex: baseDay, done: true, value: 15, updatedAt: 1100 },
+      { habitId: 'h-10', dayIndex: baseDay + 1, done: false, value: 10.5, updatedAt: 1200 },
+      { habitId: 'h-10', dayIndex: baseDay + 7, done: true, value: 32.25, updatedAt: 3100 },
+      { habitId: 'h-11', dayIndex: baseDay + 2, done: false, updatedAt: 2100 },
+      { habitId: 'h-13', dayIndex: baseDay, done: true, updatedAt: 1600 },
     ],
     notes: [],
     tasks: [],
@@ -643,7 +535,7 @@ test('SnapshotCodec v8 round-trips measured habits, versioned dailyTarget, check
   const unpacked = SnapshotCodec.unpack(bytes1);
   assert.equal(unpacked.habits.length, 4);
 
-  const u10 = unpacked.habits.find((h) => h.id === 10)!;
+  const u10 = unpacked.habits.find((h) => h.id === 'h-10')!;
   assert.equal(u10.dailyTarget, 30);
   assert.equal(u10.unit, 'min');
   assert.deepEqual(u10.scheduleHistory, [
@@ -651,12 +543,12 @@ test('SnapshotCodec v8 round-trips measured habits, versioned dailyTarget, check
     { fromDay: baseDay + 7, weekdays: 0b1111111, weeklyTarget: null, dailyTarget: 30 },
   ]);
 
-  const u11 = unpacked.habits.find((h) => h.id === 11)!;
+  const u11 = unpacked.habits.find((h) => h.id === 'h-11')!;
   assert.equal(u11.dailyTarget, 2.5);
   assert.equal(u11.unit, 'km');
   assert.equal('scheduleHistory' in u11, false);
 
-  const u12 = unpacked.habits.find((h) => h.id === 12)!;
+  const u12 = unpacked.habits.find((h) => h.id === 'h-12')!;
   assert.equal('dailyTarget' in u12, false);
   assert.equal(u12.unit, 'pages');
   assert.deepEqual(u12.scheduleHistory, [
@@ -664,92 +556,32 @@ test('SnapshotCodec v8 round-trips measured habits, versioned dailyTarget, check
     { fromDay: baseDay + 5, weekdays: 0b1111111, weeklyTarget: null },
   ]);
 
-  const u13 = unpacked.habits.find((h) => h.id === 13)!;
+  const u13 = unpacked.habits.find((h) => h.id === 'h-13')!;
   assert.equal('dailyTarget' in u13, false);
   assert.equal('unit' in u13, false);
   assert.equal('scheduleHistory' in u13, false);
 
   assert.deepEqual(
-    unpacked.checkins.find((c) => c.habitId === 10 && c.dayIndex === baseDay + 1),
-    { habitId: 10, dayIndex: baseDay + 1, done: false, value: 10.5, updatedAt: 1200 }
+    unpacked.checkins.find((c) => c.habitId === 'h-10' && c.dayIndex === baseDay + 1),
+    { habitId: 'h-10', dayIndex: baseDay + 1, done: false, value: 10.5, updatedAt: 1200 }
   );
   assert.deepEqual(
-    unpacked.checkins.find((c) => c.habitId === 10 && c.dayIndex === baseDay + 7),
-    { habitId: 10, dayIndex: baseDay + 7, done: true, value: 32.25, updatedAt: 3100 }
+    unpacked.checkins.find((c) => c.habitId === 'h-10' && c.dayIndex === baseDay + 7),
+    { habitId: 'h-10', dayIndex: baseDay + 7, done: true, value: 32.25, updatedAt: 3100 }
   );
-  const c11 = unpacked.checkins.find((c) => c.habitId === 11)!;
+  const c11 = unpacked.checkins.find((c) => c.habitId === 'h-11')!;
   assert.equal('value' in c11, false);
-  const c13 = unpacked.checkins.find((c) => c.habitId === 13)!;
+  const c13 = unpacked.checkins.find((c) => c.habitId === 'h-13')!;
   assert.equal('value' in c13, false);
-
-  // Backward compatibility: hand-craft a v7 snapshot (has scheduleHistory without dailyTarget/unit/checkin values)
-  const stringTable = new StringTable();
-  const idTable = new IdTable();
-  const nameIdx = stringTable.intern('Legacy v7 habit');
-  const colorIdx = stringTable.intern('#EF4444');
-  const idIdx = idTable.intern(42);
-
-  const body = new SnapshotBytes(256);
-  body.writeUint8(0x48);
-  body.writeUint8(0x42);
-  body.writeUint8(0x54);
-  body.writeUint8(0x31);
-  body.writeUint8(7); // version = 7
-  stringTable.writeTo(body);
-  idTable.writeTo(body);
-  body.writeVarUint(1); // habitCount
-  body.writeVarUint(idIdx);
-  body.writeVarUint(nameIdx);
-  body.writeVarUint(colorIdx);
-  body.writeUint8(0b1111111); // weekdays
-  body.writeUint8(4); // weeklyTarget
-  body.writeVarInt(baseDay); // startDay
-  body.writeUint8(0); // archivedAt = null
-  body.writeFloat64(1000);
-  body.writeFloat64(2000);
-  // v7 scheduleHistory: 2 entries (no dailyTarget varuint)
-  body.writeVarUint(2);
-  body.writeVarInt(0);
-  body.writeUint8(0b0011111);
-  body.writeUint8(0);
-  body.writeVarInt(7);
-  body.writeUint8(0b1111111);
-  body.writeUint8(4);
-  // v7 checkins: 1 done checkin at baseDay (no valueMode byte)
-  body.writeVarUint(1);
-  body.writeVarInt(0); // minOffsetFromStart
-  body.writeVarUint(1); // spanDays
-  body.writeBytes(new Uint8Array([0b00000001])); // bitBytes
-  body.writeVarUint(0); // dayOffset
-  body.writeVarInt(500); // updatedAtDelta
-  body.writeVarUint(0); // notes
-  body.writeVarUint(0); // tasks
-
-  const payload = body.toUint8Array();
-  const frame = new SnapshotBytes(payload.byteLength + 4);
-  frame.writeBytes(payload);
-  frame.writeUint32BE(SnapshotBytes.computeChecksum(payload));
-
-  const unpackedV7 = SnapshotCodec.unpack(frame.toUint8Array());
-  assert.equal(unpackedV7.habits.length, 1);
-  assert.equal('dailyTarget' in unpackedV7.habits[0], false);
-  assert.equal('unit' in unpackedV7.habits[0], false);
-  assert.deepEqual(unpackedV7.habits[0].scheduleHistory, [
-    { fromDay: baseDay, weekdays: 0b0011111, weeklyTarget: null },
-    { fromDay: baseDay + 7, weekdays: 0b1111111, weeklyTarget: 4 },
-  ]);
-  assert.deepEqual(unpackedV7.checkins, [
-    { habitId: 42, dayIndex: baseDay, done: true, updatedAt: 1500 },
-  ]);
 });
 
-test('SnapshotCodec v9 encodes/decodes reminderSlots & Habit.reminderSlotIds deterministically, omits when empty, and unpacks v8 cleanly', () => {
+test('SnapshotCodec encodes/decodes reminderSlots & Habit.reminderSlotIds deterministically and omits when empty', () => {
   const baseDay = CivilCalendar.fromLocalDate(2026, 11, 1);
 
   const snap: DomainSnapshot = {
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Vitamins',
         color: '#3B82F6',
         weekdays: 127,
@@ -761,7 +593,7 @@ test('SnapshotCodec v9 encodes/decodes reminderSlots & Habit.reminderSlotIds det
         updatedAt: 2000,
       },
       {
-        id: 2,
+        id: 'h-2',
         name: 'No Slots Habit',
         color: '#22C55E',
         weekdays: 127,
@@ -853,55 +685,13 @@ test('SnapshotCodec v9 encodes/decodes reminderSlots & Habit.reminderSlotIds det
   });
   const unpackedEmptySlots = SnapshotCodec.unpack(emptySlotsBytes);
   assert.equal('reminderSlots' in unpackedEmptySlots, false);
-
-  // Backward compatibility: hand-craft a v8 snapshot (no habit reminderSlotIds, no reminderSlots section)
-  const stringTable = new StringTable();
-  const idTable = new IdTable();
-  const nameIdx = stringTable.intern('Legacy v8 habit');
-  const colorIdx = stringTable.intern('#3B82F6');
-  const idIdx = idTable.intern(9);
-
-  const body = new SnapshotBytes(128);
-  body.writeUint8(0x48);
-  body.writeUint8(0x42);
-  body.writeUint8(0x54);
-  body.writeUint8(0x31);
-  body.writeUint8(8); // version = 8
-  stringTable.writeTo(body);
-  idTable.writeTo(body);
-  body.writeVarUint(1); // habitCount
-  body.writeVarUint(idIdx);
-  body.writeVarUint(nameIdx);
-  body.writeVarUint(colorIdx);
-  body.writeUint8(127); // weekdays
-  body.writeUint8(0); // weeklyTarget = null
-  body.writeVarInt(baseDay); // startDay
-  body.writeUint8(0); // archivedAt = null
-  body.writeFloat64(1000);
-  body.writeFloat64(2000);
-  body.writeVarUint(0); // scheduleHistory count
-  body.writeVarUint(0); // dailyTarget = null
-  body.writeVarUint(0); // checkins count
-  body.writeVarUint(0); // notes count
-  body.writeVarUint(0); // tasks count
-
-  const payload = body.toUint8Array();
-  const frame = new SnapshotBytes(payload.byteLength + 4);
-  frame.writeBytes(payload);
-  frame.writeUint32BE(SnapshotBytes.computeChecksum(payload));
-
-  const unpackedV8 = SnapshotCodec.unpack(frame.toUint8Array());
-  assert.equal(unpackedV8.habits.length, 1);
-  assert.equal(unpackedV8.habits[0].name, 'Legacy v8 habit');
-  assert.equal('reminderSlotIds' in unpackedV8.habits[0], false);
-  assert.equal('reminderSlots' in unpackedV8, false);
 });
 
 test('SnapshotMerger, rebaseForRestore, and BackupService merge and preserve reminderSlots & tombstones', () => {
   const local: DomainSnapshot = {
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Drink Water',
         color: '#3B82F6',
         weekdays: 127,
@@ -991,7 +781,7 @@ test('SnapshotMerger, rebaseForRestore, and BackupService merge and preserve rem
   assert.deepEqual(imported.mergedSnapshot.habits[0].reminderSlotIds, ['slot-1']);
 });
 
-test('SnapshotCodec v10 encodes/decodes Task.reminderSlotIds deterministically, omits when empty, and unpacks v9 cleanly', () => {
+test('SnapshotCodec encodes/decodes Task.reminderSlotIds deterministically and omits when empty', () => {
   const baseDay = CivilCalendar.fromLocalDate(2026, 11, 1);
 
   const snap: DomainSnapshot = {
@@ -1000,7 +790,7 @@ test('SnapshotCodec v10 encodes/decodes Task.reminderSlotIds deterministically, 
     notes: [],
     tasks: [
       {
-        id: 1,
+        id: 't-1',
         title: 'Task with slots',
         note: 'Details',
         dueDay: baseDay,
@@ -1014,7 +804,7 @@ test('SnapshotCodec v10 encodes/decodes Task.reminderSlotIds deterministically, 
         updatedAt: 2000,
       },
       {
-        id: 2,
+        id: 't-2',
         title: 'Task without slots',
         note: '',
         dueDay: null,
@@ -1060,56 +850,206 @@ test('SnapshotCodec v10 encodes/decodes Task.reminderSlotIds deterministically, 
   const unpacked = SnapshotCodec.unpack(bytes1);
   assert.deepEqual(unpacked.tasks[0].reminderSlotIds, ['slot-a', 'slot-b']);
   assert.equal('reminderSlotIds' in unpacked.tasks[1], false);
+});
 
-  // Backward compatibility: hand-craft a v9 snapshot (task records without taskReminderSlotIds)
-  const stringTable = new StringTable();
-  const idTable = new IdTable();
-  const taskIdIdx = idTable.intern(7);
-  const titleIdx = stringTable.intern('Legacy v9 task');
-  const noteIdx = stringTable.intern('Note');
-  const slotIdIdx = stringTable.intern('slot-v9');
-  const slotLabelIdx = stringTable.intern('Midday');
-  const slotTimeIdx = stringTable.intern('12:00');
+test('SnapshotCodec encodes/decodes TrackerSettings deterministically and omits defaults', () => {
+  const snapWithSettings: DomainSnapshot = {
+    habits: [],
+    checkins: [],
+    notes: [],
+    tasks: [],
+    settings: {
+      timeZone: 'Europe/Berlin',
+      timeZoneUpdatedAt: 5000,
+      taskReminderSlotId: 'slot-morning',
+      horizonDays: 5,
+      calendarEnabled: true,
+      calendarId: 'cal-abc@group.calendar.google.com',
+      calendarTimeZone: 'Europe/Berlin',
+      remindersUpdatedAt: 6000,
+    },
+  };
 
-  const body = new SnapshotBytes(128);
-  body.writeUint8(0x48);
-  body.writeUint8(0x42);
-  body.writeUint8(0x54);
-  body.writeUint8(0x31);
-  body.writeUint8(9); // version = 9
-  stringTable.writeTo(body);
-  idTable.writeTo(body);
-  body.writeVarUint(0); // habits
-  body.writeVarUint(0); // notes
-  body.writeVarUint(1); // tasks
-  body.writeVarUint(taskIdIdx);
-  body.writeVarUint(titleIdx);
-  body.writeVarUint(noteIdx);
-  body.writeUint8(0); // hasDueDay
-  body.writeUint8(0); // done
-  body.writeUint8(0); // deletedAt
-  body.writeUint8(0); // completedDay
-  body.writeUint8(0); // repeatable
-  body.writeUint8(0); // status = open
-  body.writeFloat64(1000);
-  body.writeFloat64(2000);
-  // v9 reminderSlots
-  body.writeVarUint(1);
-  body.writeVarUint(slotIdIdx);
-  body.writeVarUint(slotLabelIdx);
-  body.writeVarUint(slotTimeIdx);
-  body.writeUint8(0); // deletedAt = null
-  body.writeFloat64(100);
-  body.writeFloat64(100);
+  const bytes1 = SnapshotCodec.pack(snapWithSettings);
+  const bytes2 = SnapshotCodec.pack(snapWithSettings);
+  assert.equal(Helpers.bytesEqual(bytes1, bytes2), true);
+  assert.equal(bytes1[4], 13);
 
-  const payload = body.toUint8Array();
-  const frame = new SnapshotBytes(payload.byteLength + 4);
-  frame.writeBytes(payload);
-  frame.writeUint32BE(SnapshotBytes.computeChecksum(payload));
+  const decoded = SnapshotCodec.unpack(bytes1);
+  assert.deepEqual(decoded.settings, snapWithSettings.settings);
 
-  const unpackedV9 = SnapshotCodec.unpack(frame.toUint8Array());
-  assert.equal(unpackedV9.tasks.length, 1);
-  assert.equal(unpackedV9.tasks[0].title, 'Legacy v9 task');
-  assert.equal('reminderSlotIds' in unpackedV9.tasks[0], false);
-  assert.equal(unpackedV9.reminderSlots?.length, 1);
+  // Default settings are omitted cleanly on unpack
+  const defaultBytes = SnapshotCodec.pack({
+    habits: [],
+    checkins: [],
+    notes: [],
+    tasks: [],
+    settings: {
+      timeZone: 'UTC',
+      timeZoneUpdatedAt: 0,
+      taskReminderSlotId: null,
+      horizonDays: 3,
+      calendarEnabled: false,
+      calendarId: null,
+      calendarTimeZone: null,
+      remindersUpdatedAt: 0,
+    },
+  });
+  const decodedDefault = SnapshotCodec.unpack(defaultBytes);
+  assert.equal('settings' in decodedDefault, false);
+});
+
+test('SnapshotMerger merges v11 settings via independent LWW, clears tombstoned slots, and preserves live calendarId on restore', () => {
+  const local: DomainSnapshot = {
+    habits: [
+      {
+        id: 'h-1',
+        name: 'Read',
+        color: '#3B82F6',
+        weekdays: 127,
+        weeklyTarget: null,
+        startDay: 20700,
+        archivedAt: null,
+        createdAt: 100,
+        updatedAt: 500,
+      },
+    ],
+    checkins: [],
+    notes: [],
+    tasks: [],
+    reminderSlots: [
+      {
+        id: 'slot-old',
+        label: 'Old',
+        time: '08:00',
+        createdAt: 100,
+        updatedAt: 900,
+        deletedAt: 900,
+      },
+    ],
+    settings: {
+      timeZone: 'Europe/Moscow',
+      timeZoneUpdatedAt: 800,
+      taskReminderSlotId: 'slot-old',
+      horizonDays: 3,
+      calendarEnabled: false,
+      calendarId: 'cal-live-1',
+      calendarTimeZone: 'Europe/Moscow',
+      remindersUpdatedAt: 400,
+    },
+  };
+
+  const remote: DomainSnapshot = {
+    habits: [],
+    checkins: [],
+    notes: [],
+    tasks: [],
+    reminderSlots: [],
+    settings: {
+      timeZone: 'Asia/Tokyo',
+      timeZoneUpdatedAt: 300,
+      taskReminderSlotId: 'slot-old',
+      horizonDays: 6,
+      calendarEnabled: true,
+      calendarId: 'cal-remote-2',
+      calendarTimeZone: 'Asia/Tokyo',
+      remindersUpdatedAt: 700,
+    },
+  };
+
+  // Independent LWW: local timeZone (800 > 300) wins; remote reminders (700 > 400) win,
+  // and tombstoned slot-old is cleared to null.
+  const merged = SnapshotMerger.merge(local, remote);
+  assert.equal(merged.settings?.timeZone, 'Europe/Moscow');
+  assert.equal(merged.settings?.timeZoneUpdatedAt, 800);
+  assert.equal(merged.settings?.horizonDays, 6);
+  assert.equal(merged.settings?.calendarEnabled, true);
+  assert.equal(merged.settings?.calendarId, 'cal-remote-2');
+  assert.equal(merged.settings?.taskReminderSlotId, null);
+  assert.deepEqual(SnapshotMerger.merge(merged, merged), merged);
+
+  // Merging v11 with legacy v10 (no settings) preserves v11 settings
+  const legacyV10: DomainSnapshot = {
+    habits: [],
+    checkins: [],
+    notes: [],
+    tasks: [],
+  };
+  const mergedWithV10 = SnapshotMerger.merge(legacyV10, remote);
+  assert.equal(mergedWithV10.settings?.timeZone, 'Asia/Tokyo');
+  assert.equal(mergedWithV10.settings?.calendarId, 'cal-remote-2');
+
+  // Rebase historical v11 revision restores portable settings but keeps live calendarId & calendarTimeZone
+  const rebasedV11 = SnapshotMerger.rebaseForRestore(remote, [local], 2000);
+  assert.equal(rebasedV11.settings?.timeZone, 'Asia/Tokyo');
+  assert.equal(rebasedV11.settings?.horizonDays, 6);
+  assert.equal(rebasedV11.settings?.calendarEnabled, true);
+  assert.equal(rebasedV11.settings?.calendarId, 'cal-live-1');
+  assert.equal(rebasedV11.settings?.calendarTimeZone, 'Europe/Moscow');
+  assert.equal(rebasedV11.settings?.timeZoneUpdatedAt, 2000);
+  assert.equal(rebasedV11.settings?.remindersUpdatedAt, 2000);
+
+  // Rebase historical v10 revision preserves current live settings intact
+  const rebasedV10 = SnapshotMerger.rebaseForRestore(legacyV10, [local], 2000);
+  assert.equal(rebasedV10.settings?.calendarId, 'cal-live-1');
+  assert.equal(rebasedV10.settings?.timeZone, 'Europe/Moscow');
+});
+
+test('SnapshotCodec v13 stores separated color and badge deterministically and normalizes hex/none badges', () => {
+  const snap: DomainSnapshot = {
+    habits: [
+      {
+        id: 'h-run',
+        name: 'Run',
+        color: '#3b82f6',
+        badge: { kind: 'icon', id: 'run' },
+        weekdays: 127,
+        weeklyTarget: null,
+        startDay: 20700,
+        archivedAt: null,
+        createdAt: 100,
+        updatedAt: 200,
+      },
+      {
+        id: 'h-water',
+        name: 'Water',
+        color: '#06b6d4',
+        badge: { kind: 'emoji', value: '💧' },
+        weekdays: 127,
+        weeklyTarget: null,
+        startDay: 20700,
+        archivedAt: null,
+        createdAt: 100,
+        updatedAt: 200,
+      },
+      {
+        id: 'h-read',
+        name: 'Read',
+        color: '#10b981',
+        badge: { kind: 'none' },
+        weekdays: 127,
+        weeklyTarget: null,
+        startDay: 20700,
+        archivedAt: null,
+        createdAt: 100,
+        updatedAt: 200,
+      },
+    ],
+    checkins: [],
+    notes: [],
+    tasks: [],
+  };
+
+  const bytes = SnapshotCodec.pack(snap);
+  assert.equal(bytes[4], 13);
+
+  const unpacked = SnapshotCodec.unpack(bytes);
+  const byName = new Map(unpacked.habits.map((h) => [h.name, h]));
+  assert.equal(byName.get('Run')?.color, '#3B82F6');
+  assert.deepEqual(byName.get('Run')?.badge, { kind: 'icon', id: 'run' });
+  assert.equal(byName.get('Water')?.color, '#06B6D4');
+  assert.deepEqual(byName.get('Water')?.badge, { kind: 'emoji', value: '💧' });
+  assert.equal(byName.get('Read')?.color, '#10B981');
+  assert.equal('badge' in (byName.get('Read') ?? {}), false);
+  assert.equal(Helpers.bytesEqual(bytes, SnapshotCodec.pack(unpacked)), true);
 });

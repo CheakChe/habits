@@ -2,7 +2,6 @@ import { For, JSX, Show, createEffect, createMemo, createSignal, onCleanup } fro
 import { Habit, HabitCheckin } from '../../types/domain';
 import { ChartsAnalytics } from '../../utils/charts-analytics';
 import { DateRangeResolver } from '../../utils/date-range';
-import { HabitAppearance } from '../../utils/habit-appearance';
 
 interface ConsistencyTrendChartProps {
   targetHabits: Habit[];
@@ -128,7 +127,7 @@ export function ConsistencyTrendChart(props: ConsistencyTrendChartProps): JSX.El
 
     const accentColor =
       props.targetHabits.length === 1 && props.targetHabits[0]
-        ? HabitAppearance.getColor(props.targetHabits[0].color)
+        ? props.targetHabits[0].color
         : '#3B82F6';
 
     return {

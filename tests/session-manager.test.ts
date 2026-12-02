@@ -623,3 +623,165 @@ test('SessionManager handles defaultLoadGisScript 10s timeout (both reject and r
   assert.equal(await invalidJsonMgr.signInWithGoogle(), 'tok-badjson');
   assert.equal(invalidJsonMgr.getAccountEmail(), 'cached@example.com');
 });
+
+test('SessionManager preloadGisScript skips unconfigured/offline/loaded states, swallows errors, and defaultLoadGisScript deduplicates & cleans up dead script tags', async (t) => {
+  // 1. No-op when not using GIS or already loaded
+  let loadCount = 0;
+  const unconfigured = new SessionManager({
+    oauthClientId: '',
+    storage: createMemoryStorage(),
+    loadGisScript: () => {
+      loadCount += 1;
+      return Promise.resolve();
+    },
+  });
+  await unconfigured.preloadGisScript();
+  assert.equal(loadCount, 0);
+
+  const alreadyLoaded = new SessionManager({
+    oauthClientId: 'client-loaded',
+    storage: createMemoryStorage(),
+    getGisOAuth2: () => ({
+      initTokenClient: () => ({ requestAccessToken: () => {} }),
+      hasGrantedAllScopes: () => true,
+    }),
+    loadGisScript: () => {
+      loadCount += 1;
+      return Promise.resolve();
+    },
+  });
+  await alreadyLoaded.preloadGisScript();
+  assert.equal(loadCount, 0);
+
+  // 2. Swallows load errors cleanly and skips when navigator.onLine === false
+  const prevNav = (globalThis as Record<string, unknown>).navigator;
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  const prevWin = (globalThis as Record<string, unknown>).window;
+  t.after(() => {
+    if (prevNav === undefined) delete (globalThis as Record<string, unknown>).navigator;
+    else Object.defineProperty(globalThis, 'navigator', { value: prevNav, configurable: true });
+    if (prevDoc === undefined) delete (globalThis as Record<string, unknown>).document;
+    else Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true });
+    if (prevWin === undefined) delete (globalThis as Record<string, unknown>).window;
+    else Object.defineProperty(globalThis, 'window', { value: prevWin, configurable: true });
+  });
+
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { onLine: false },
+    configurable: true,
+    writable: true,
+  });
+  const offlineMgr = new SessionManager({
+    oauthClientId: 'client-offline',
+    storage: createMemoryStorage(),
+    loadGisScript: () => {
+      loadCount += 1;
+      return Promise.resolve();
+    },
+  });
+  await offlineMgr.preloadGisScript();
+  assert.equal(loadCount, 0);
+
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { onLine: true },
+    configurable: true,
+    writable: true,
+  });
+  const failingPreloadMgr = new SessionManager({
+    oauthClientId: 'client-preload-err',
+    storage: createMemoryStorage(),
+    loadGisScript: () => {
+      loadCount += 1;
+      return Promise.reject(new Error('network blocked'));
+    },
+  });
+  await failingPreloadMgr.preloadGisScript();
+  assert.equal(loadCount, 1);
+
+  // 3. defaultLoadGisScript deduplicates concurrent loads and calls script.remove() on error so retry succeeds
+  let createdScripts = 0;
+  let removedScripts = 0;
+  let currentListeners = new Map<string, Array<() => void>>();
+  let appendedTags = 0;
+
+  const fakeWindow: Record<string, unknown> = {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    google: undefined,
+  };
+  Object.defineProperty(globalThis, 'window', {
+    value: fakeWindow,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, 'document', {
+    value: {
+      querySelector: () => null,
+      createElement: () => {
+        createdScripts += 1;
+        const listeners = new Map<string, Array<() => void>>();
+        currentListeners = listeners;
+        return {
+          src: '',
+          async: false,
+          defer: false,
+          addEventListener: (type: string, fn: () => void) => {
+            const list = listeners.get(type) ?? [];
+            list.push(fn);
+            listeners.set(type, list);
+          },
+          removeEventListener: (type: string, fn: () => void) => {
+            listeners.set(
+              type,
+              (listeners.get(type) ?? []).filter((f) => f !== fn)
+            );
+          },
+          remove: () => {
+            removedScripts += 1;
+          },
+        };
+      },
+      head: {
+        appendChild: () => {
+          appendedTags += 1;
+        },
+      },
+    },
+    configurable: true,
+    writable: true,
+  });
+
+  const domMgr = new SessionManager({
+    oauthClientId: 'client-dedup',
+    storage: createMemoryStorage(),
+    fetchFn: () => Promise.resolve(new Response('{}', { status: 200 })),
+  });
+
+  // Two concurrent preloads append only one <script>
+  const pA = domMgr.preloadGisScript();
+  const pB = domMgr.preloadGisScript();
+  assert.equal(createdScripts, 1);
+  assert.equal(appendedTags, 1);
+
+  for (const fn of currentListeners.get('error') ?? []) fn();
+  await Promise.all([pA, pB]);
+  assert.equal(removedScripts, 1);
+
+  // Subsequent sign-in creates a fresh <script> and succeeds
+  const signInPromise = domMgr.signInWithGoogle();
+  assert.equal(createdScripts, 2);
+  fakeWindow.google = {
+    accounts: {
+      oauth2: {
+        initTokenClient: (cfg: {
+          callback: (r: { access_token: string; expires_in: number }) => void;
+        }) => ({
+          requestAccessToken: () => cfg.callback({ access_token: 'retry-ok', expires_in: 600 }),
+        }),
+        hasGrantedAllScopes: () => true,
+      },
+    },
+  };
+  for (const fn of currentListeners.get('load') ?? []) fn();
+  assert.equal(await signInPromise, 'retry-ok');
+});

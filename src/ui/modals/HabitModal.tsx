@@ -1,20 +1,17 @@
 import { For, JSX, Show, createEffect, createSignal, untrack } from 'solid-js';
 import {
   Habit,
+  HabitBadge as HabitBadgeType,
   ReminderSlot,
   ScheduleApplyScope,
   normalizeDailyTarget,
+  normalizeHabitAppearance,
   normalizeHabitUnit,
   normalizeReminderSlotIds,
   normalizeWeeklyTarget,
 } from '../../types/domain';
 import { CivilCalendar } from '../../utils/civil-calendar';
-import {
-  HABIT_EMOJIS,
-  HABIT_ICONS,
-  HabitAppearance,
-  HabitBadge as HabitBadgeType,
-} from '../../utils/habit-appearance';
+import { HABIT_EMOJIS, HABIT_ICONS, HabitAppearance } from '../../utils/habit-appearance';
 import { HabitSchedule } from '../../utils/habit-schedule';
 import { HabitBadge, HabitIconSvg } from '../HabitBadge';
 import { CheckIcon } from '../Icons';
@@ -39,6 +36,7 @@ interface HabitModalProps {
   onSave: (data: {
     name: string;
     color: string;
+    badge?: HabitBadgeType;
     weekdays: number;
     weeklyTarget: number | null;
     dailyTarget: number | null;
@@ -56,6 +54,7 @@ export function HabitModal(props: HabitModalProps): JSX.Element {
   const [hexInput, setHexInput] = createSignal(DEFAULT_HABIT_COLOR);
   const [badge, setBadge] = createSignal<HabitBadgeType>({ kind: 'none' });
   const [badgeTab, setBadgeTab] = createSignal<'none' | 'icon' | 'emoji'>('none');
+  const [customEmojiInput, setCustomEmojiInput] = createSignal('');
   const [goalMode, setGoalMode] = createSignal<'checkoff' | 'measured'>('checkoff');
   const [dailyTargetInput, setDailyTargetInput] = createSignal('15');
   const [unitInput, setUnitInput] = createSignal('');
@@ -73,13 +72,15 @@ export function HabitModal(props: HabitModalProps): JSX.Element {
     const habit = props.editingHabit;
     const activeIds = new Set(untrack(() => props.reminderSlots).map((s) => s.id));
     if (habit) {
-      const parsed = HabitAppearance.parse(habit.color);
+      const appearance = normalizeHabitAppearance(habit.color, habit.badge);
+      const resolvedBadge: HabitBadgeType = appearance.badge ?? { kind: 'none' };
       const dt = normalizeDailyTarget(habit.dailyTarget);
       setName(habit.name);
-      setAccentColor(parsed.color);
-      setHexInput(parsed.color);
-      setBadge(parsed.badge);
-      setBadgeTab(parsed.badge.kind);
+      setAccentColor(appearance.color);
+      setHexInput(appearance.color);
+      setBadge(resolvedBadge);
+      setBadgeTab(resolvedBadge.kind);
+      setCustomEmojiInput(resolvedBadge.kind === 'emoji' ? resolvedBadge.value : '');
       setGoalMode(dt !== null ? 'measured' : 'checkoff');
       setDailyTargetInput(dt !== null ? HabitSchedule.formatNumericValue(dt) : '15');
       setUnitInput(habit.unit ?? '');
@@ -96,6 +97,7 @@ export function HabitModal(props: HabitModalProps): JSX.Element {
       setHexInput(DEFAULT_HABIT_COLOR);
       setBadge({ kind: 'none' });
       setBadgeTab('none');
+      setCustomEmojiInput('');
       setGoalMode('checkoff');
       setDailyTargetInput('15');
       setUnitInput('');
@@ -134,8 +136,34 @@ export function HabitModal(props: HabitModalProps): JSX.Element {
     }
   };
 
+  const handleCustomEmojiInput = (raw: string) => {
+    const extracted = HabitAppearance.extractEmojiInput(raw);
+    if (extracted) {
+      setCustomEmojiInput(extracted);
+      setBadge({ kind: 'emoji', value: extracted });
+    } else {
+      setCustomEmojiInput(raw);
+    }
+  };
+
+  const handleCustomEmojiBlur = () => {
+    const extracted = HabitAppearance.extractEmojiInput(customEmojiInput());
+    if (extracted) {
+      setCustomEmojiInput(extracted);
+      setBadge({ kind: 'emoji', value: extracted });
+    } else if (badge().kind === 'emoji') {
+      setCustomEmojiInput((badge() as { kind: 'emoji'; value: string }).value);
+    } else {
+      setCustomEmojiInput('');
+    }
+  };
+
+  const isCustomEmojiValid = () => {
+    const raw = customEmojiInput().trim();
+    return raw.length === 0 || HabitAppearance.extractEmojiInput(raw) !== null;
+  };
+
   const isHexInputValid = () => HabitAppearance.normalizeHex(hexInput()) !== null;
-  const composedAppearance = () => HabitAppearance.format(accentColor(), badge());
 
   const selectedWeekdaysCount = () => CivilCalendar.countScheduledDays(weekdays());
 
@@ -235,7 +263,8 @@ export function HabitModal(props: HabitModalProps): JSX.Element {
       );
       await props.onSave({
         name: trimmed,
-        color: HabitAppearance.format(normalizedHex, badge()),
+        color: normalizedHex,
+        badge: badge(),
         weekdays: maskedWeekdays,
         weeklyTarget: isFlexible ? weeklyTarget() : null,
         dailyTarget: nextDailyTarget,
@@ -303,7 +332,7 @@ export function HabitModal(props: HabitModalProps): JSX.Element {
                 Color &amp; Icon
               </span>
               <div class="flex min-w-0 flex-1 items-center justify-end gap-2 text-xs text-ink-secondary">
-                <HabitBadge appearanceRaw={composedAppearance()} size="sm" />
+                <HabitBadge color={accentColor()} badge={badge()} size="sm" />
                 <span class="max-w-[200px] truncate" title={name().trim() || 'Preview'}>
                   {name().trim() || 'Preview'}
                 </span>
@@ -419,6 +448,9 @@ export function HabitModal(props: HabitModalProps): JSX.Element {
                     setBadgeTab('emoji');
                     if (badge().kind !== 'emoji') {
                       setBadge({ kind: 'emoji', value: HABIT_EMOJIS[0] });
+                      setCustomEmojiInput(HABIT_EMOJIS[0]);
+                    } else {
+                      setCustomEmojiInput((badge() as { kind: 'emoji'; value: string }).value);
                     }
                   }}
                   class={`h-7 cursor-pointer rounded-lg text-xs font-medium transition-colors ${
@@ -461,29 +493,51 @@ export function HabitModal(props: HabitModalProps): JSX.Element {
               </Show>
 
               <Show when={badgeTab() === 'emoji'}>
-                <div class="grid grid-cols-6 gap-1.5 sm:grid-cols-9">
-                  <For each={HABIT_EMOJIS}>
-                    {(em) => {
-                      const selected = () =>
-                        badge().kind === 'emoji' &&
-                        (badge() as { kind: 'emoji'; value: string }).value === em;
-                      return (
-                        <button
-                          type="button"
-                          aria-label={`Emoji ${em}`}
-                          aria-pressed={selected()}
-                          onClick={() => setBadge({ kind: 'emoji', value: em })}
-                          class={`flex h-9 cursor-pointer items-center justify-center rounded-lg border text-base transition-colors ${
-                            selected()
-                              ? 'border-accent bg-surface-elevated'
-                              : 'border-white/[0.06] bg-surface hover:border-white/20'
-                          }`}
-                        >
-                          {em}
-                        </button>
-                      );
-                    }}
-                  </For>
+                <div class="space-y-2">
+                  <div class="grid grid-cols-6 gap-1.5 sm:grid-cols-9">
+                    <For each={HABIT_EMOJIS}>
+                      {(em) => {
+                        const selected = () =>
+                          badge().kind === 'emoji' &&
+                          (badge() as { kind: 'emoji'; value: string }).value === em;
+                        return (
+                          <button
+                            type="button"
+                            aria-label={`Emoji ${em}`}
+                            aria-pressed={selected()}
+                            onClick={() => {
+                              setBadge({ kind: 'emoji', value: em });
+                              setCustomEmojiInput(em);
+                            }}
+                            class={`flex h-9 cursor-pointer items-center justify-center rounded-lg border text-base transition-colors ${
+                              selected()
+                                ? 'border-accent bg-surface-elevated'
+                                : 'border-white/[0.06] bg-surface hover:border-white/20'
+                            }`}
+                          >
+                            {em}
+                          </button>
+                        );
+                      }}
+                    </For>
+                  </div>
+
+                  <div class="flex items-center gap-2 pt-0.5">
+                    <input
+                      type="text"
+                      value={customEmojiInput()}
+                      onInput={(e) => handleCustomEmojiInput(e.currentTarget.value)}
+                      onBlur={handleCustomEmojiBlur}
+                      aria-label="Custom emoji"
+                      placeholder="Or paste / type any emoji..."
+                      class={`h-9 min-w-0 flex-1 rounded-lg border bg-surface px-3 text-sm text-ink placeholder:text-xs placeholder:text-ink-faint focus:outline-none ${
+                        isCustomEmojiValid()
+                          ? 'border-white/[0.08] focus:border-accent'
+                          : 'border-danger/60 focus:border-danger'
+                      }`}
+                    />
+                    <span class="shrink-0 text-[11px] text-ink-subtle">Any Unicode emoji</span>
+                  </div>
                 </div>
               </Show>
             </div>

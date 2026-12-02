@@ -2,6 +2,7 @@ import { Habit, HabitCheckin } from '../../types/domain';
 import { CivilCalendar } from '../civil-calendar';
 import { HabitSchedule } from '../habit-schedule';
 import { StreakCalculator } from '../streak-calculator';
+import { groupCheckinsByHabit } from '../streaks/helpers';
 import { describeScheduleVersion, getHourInTimeZone } from './shared';
 import {
   AtRiskHabitItem,
@@ -15,7 +16,7 @@ import {
 
 export function computeBounceBack(
   habits: Habit[],
-  doneByHabit: Map<number, Set<number>>,
+  doneByHabit: Map<string, Set<number>>,
   startDay: number,
   endDay: number,
   todayDay: number
@@ -111,24 +112,28 @@ export function computeBounceBack(
 export function computeAtRiskHabits(
   habits: Habit[],
   checkins: HabitCheckin[],
-  doneByHabit: Map<number, Set<number>>,
+  doneByHabit: Map<string, Set<number>>,
   startDay: number,
   endDay: number,
-  todayDay: number
+  todayDay: number,
+  preGrouped?: Map<string, HabitCheckin[]>
 ): AtRiskHabitItem[] {
   const out: AtRiskHabitItem[] = [];
   const span = Math.max(1, endDay - startDay + 1);
   const recentWindow = Math.min(14, Math.max(7, Math.floor(span / 3)));
   const recentStart = Math.max(startDay, endDay - recentWindow + 1);
 
+  const checkinsByHabit = preGrouped ?? groupCheckinsByHabit(checkins);
+
   for (const habit of habits) {
     if (habit.archivedAt !== null) continue;
     const effStart = Math.max(habit.startDay, startDay);
     if (endDay < effStart) continue;
+    const habitCheckins = checkinsByHabit.get(habit.id) ?? [];
 
     const recentMetrics = StreakCalculator.calculate(
       habit,
-      checkins,
+      habitCheckins,
       Math.max(effStart, recentStart),
       endDay,
       endDay >= todayDay
@@ -139,7 +144,7 @@ export function computeAtRiskHabits(
     if (recentStart - 1 >= effStart) {
       const baseMetrics = StreakCalculator.calculate(
         habit,
-        checkins,
+        habitCheckins,
         effStart,
         recentStart - 1,
         false
@@ -190,12 +195,14 @@ export function computeAtRiskHabits(
 export function computeHabitWeekdayMatrix(
   habits: Habit[],
   checkins: HabitCheckin[],
-  doneByHabit: Map<number, Set<number>>,
+  doneByHabit: Map<string, Set<number>>,
   startDay: number,
   endDay: number,
-  todayDay: number
+  todayDay: number,
+  preGrouped?: Map<string, HabitCheckin[]>
 ): HabitWeekdayMatrixRow[] {
   const rows: HabitWeekdayMatrixRow[] = [];
+  const checkinsByHabit = preGrouped ?? groupCheckinsByHabit(checkins);
 
   for (const habit of habits) {
     const effStart = Math.max(habit.startDay, startDay);
@@ -203,6 +210,7 @@ export function computeHabitWeekdayMatrix(
     const latestSched = HabitSchedule.getAtDay(habit, endDay);
     const isFlexible = latestSched.weeklyTarget !== null;
     const doneSet = doneByHabit.get(habit.id) ?? new Set<number>();
+    const habitCheckins = checkinsByHabit.get(habit.id) ?? [];
 
     const scheduled = new Array<number>(7).fill(0);
     const done = new Array<number>(7).fill(0);
@@ -222,10 +230,21 @@ export function computeHabitWeekdayMatrix(
           done[CivilCalendar.weekdayBit(d)] += 1;
         }
       }
+    } else if (!habit.scheduleHistory || habit.scheduleHistory.length <= 1) {
+      const capEnd = Math.min(endDay, todayDay);
+      for (let d = effStart; d <= capEnd; d++) {
+        const bit = CivilCalendar.weekdayBit(d);
+        if ((habit.weekdays & (1 << bit)) !== 0) {
+          scheduled[bit] += 1;
+          if (doneSet.has(d)) {
+            done[bit] += 1;
+          }
+        }
+      }
     } else {
       const dayStats = StreakCalculator.getPeriodDayStats(
         [habit],
-        checkins,
+        habitCheckins,
         effStart,
         endDay,
         todayDay
@@ -241,7 +260,7 @@ export function computeHabitWeekdayMatrix(
 
     const overall = StreakCalculator.calculate(
       habit,
-      checkins,
+      habitCheckins,
       effStart,
       endDay,
       endDay >= todayDay
@@ -277,7 +296,7 @@ export function computeHabitWeekdayMatrix(
 
 export function computeFlexibleInsight(
   habits: Habit[],
-  doneByHabit: Map<number, Set<number>>,
+  doneByHabit: Map<string, Set<number>>,
   startDay: number,
   endDay: number,
   todayDay: number
@@ -355,13 +374,16 @@ export function computeMeasuredIntensity(
   habits: Habit[],
   checkins: HabitCheckin[],
   startDay: number,
-  endDay: number
+  endDay: number,
+  preGrouped?: Map<string, HabitCheckin[]>
 ): MeasuredIntensityItem[] {
   const out: MeasuredIntensityItem[] = [];
+  const checkinsByHabit = preGrouped ?? groupCheckinsByHabit(checkins);
   for (const habit of habits) {
     if (!HabitSchedule.hasAnyDailyTarget(habit)) continue;
     const effStart = Math.max(habit.startDay, startDay);
     if (endDay < effStart) continue;
+    const habitCheckins = checkinsByHabit.get(habit.id) ?? [];
 
     let partialDays = 0;
     let exactDays = 0;
@@ -370,8 +392,8 @@ export function computeMeasuredIntensity(
     let bestDayValue = 0;
     let bestDayIndex: number | null = null;
 
-    for (const c of checkins) {
-      if (c.habitId !== habit.id || c.dayIndex < effStart || c.dayIndex > endDay) {
+    for (const c of habitCheckins) {
+      if (c.dayIndex < effStart || c.dayIndex > endDay) {
         continue;
       }
       const val = HabitSchedule.getCheckinValueForDay(habit, c, c.dayIndex);
@@ -419,12 +441,15 @@ export function computeScheduleImpacts(
   checkins: HabitCheckin[],
   startDay: number,
   endDay: number,
-  todayDay: number
+  todayDay: number,
+  preGrouped?: Map<string, HabitCheckin[]>
 ): ScheduleImpactItem[] {
   const out: ScheduleImpactItem[] = [];
+  const checkinsByHabit = preGrouped ?? groupCheckinsByHabit(checkins);
   for (const habit of habits) {
     const timeline = HabitSchedule.getTimeline(habit);
     if (timeline.length <= 1) continue;
+    const habitCheckins = checkinsByHabit.get(habit.id) ?? [];
 
     for (let i = 1; i < timeline.length; i++) {
       const prev = timeline[i - 1];
@@ -441,10 +466,16 @@ export function computeScheduleImpacts(
 
       if (beforeEnd < beforeStart || afterEnd < afterStart) continue;
 
-      const beforeM = StreakCalculator.calculate(habit, checkins, beforeStart, beforeEnd, false);
+      const beforeM = StreakCalculator.calculate(
+        habit,
+        habitCheckins,
+        beforeStart,
+        beforeEnd,
+        false
+      );
       const afterM = StreakCalculator.calculate(
         habit,
-        checkins,
+        habitCheckins,
         afterStart,
         afterEnd,
         afterEnd >= todayDay
@@ -486,13 +517,13 @@ export function computeScheduleImpacts(
 
 export function computeLoggingDiscipline(
   habits: Habit[],
-  targetHabitIds: Set<number>,
+  targetHabitIds: Set<string>,
   checkins: HabitCheckin[],
   startDay: number,
   endDay: number,
   timeZone: string
 ): LoggingDisciplineStats {
-  const habitById = new Map<number, Habit>();
+  const habitById = new Map<string, Habit>();
   for (const h of habits) habitById.set(h.id, h);
 
   let totalDoneCheckins = 0;

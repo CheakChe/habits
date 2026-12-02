@@ -2,6 +2,7 @@ import { Habit, HabitCheckin, Task, TaskStatus } from '../types/domain';
 import { CivilCalendar } from './civil-calendar';
 import { HabitSchedule } from './habit-schedule';
 import { StreakCalculator } from './streak-calculator';
+import { groupCheckinsByHabit } from './streaks/helpers';
 
 export interface HabitTrendBucket {
   key: string;
@@ -82,7 +83,7 @@ function resolveTaskStatus(task: Task): TaskStatus {
 
 function countHabitRange(
   habits: Habit[],
-  checkins: HabitCheckin[],
+  checkinsByHabit: Map<string, HabitCheckin[]>,
   dayStats: Map<number, { scheduled: number; done: number }>,
   startDay: number,
   endDay: number
@@ -98,7 +99,13 @@ function countHabitRange(
     }
   } else {
     for (const h of habits) {
-      const m = StreakCalculator.calculate(h, checkins, startDay, endDay, false);
+      const m = StreakCalculator.calculate(
+        h,
+        checkinsByHabit.get(h.id) ?? [],
+        startDay,
+        endDay,
+        false
+      );
       scheduledCount += m.scheduledDays;
       doneCount += m.completedScheduledDays;
     }
@@ -146,12 +153,14 @@ export class ChartsAnalytics {
       totalDays <= cap
         ? StreakCalculator.getPeriodDayStats(habits, checkins, s, e, e)
         : new Map<number, { scheduled: number; done: number }>();
+    const checkinsByHabit =
+      totalDays <= cap ? new Map<string, HabitCheckin[]>() : groupCheckinsByHabit(checkins);
 
     if (totalDays <= cap) {
       const out: Omit<HabitTrendBucket, 'movingAvgRate'>[] = [];
       for (let d = s; d <= e; d++) {
         const formatted = CivilCalendar.formatShortDate(d);
-        const counts = countHabitRange(habits, checkins, dayStats, d, d);
+        const counts = countHabitRange(habits, checkinsByHabit, dayStats, d, d);
         out.push({
           key: `d:${d}`,
           label: formatted,
@@ -175,7 +184,7 @@ export class ChartsAnalytics {
         const bucketStart = Math.max(s, ws);
         const bucketEnd = Math.min(e, ws + 6);
         const formatted = CivilCalendar.formatShortDate(bucketStart);
-        const counts = countHabitRange(habits, checkins, dayStats, bucketStart, bucketEnd);
+        const counts = countHabitRange(habits, checkinsByHabit, dayStats, bucketStart, bucketEnd);
         out.push({
           key: `w:${ws}`,
           label: `${CivilCalendar.formatShortDate(bucketStart)} – ${CivilCalendar.formatShortDate(bucketEnd)}`,
@@ -204,7 +213,7 @@ export class ChartsAnalytics {
         const monthEnd = monthStart + daysInMonth - 1;
         const bucketStart = Math.max(s, monthStart);
         const bucketEnd = Math.min(e, monthEnd);
-        const counts = countHabitRange(habits, checkins, dayStats, bucketStart, bucketEnd);
+        const counts = countHabitRange(habits, checkinsByHabit, dayStats, bucketStart, bucketEnd);
         out.push({
           key: `m:${year}-${month}`,
           label: CivilCalendar.formatMonthYear(year, month),
@@ -221,7 +230,7 @@ export class ChartsAnalytics {
     const out: Omit<HabitTrendBucket, 'movingAvgRate'>[] = [];
     for (let cursor = s; cursor <= e; cursor += step) {
       const bucketEnd = Math.min(e, cursor + step - 1);
-      const counts = countHabitRange(habits, checkins, dayStats, cursor, bucketEnd);
+      const counts = countHabitRange(habits, checkinsByHabit, dayStats, cursor, bucketEnd);
       out.push({
         key: `r:${cursor}-${bucketEnd}`,
         label: `${CivilCalendar.formatShortDate(cursor)} – ${CivilCalendar.formatShortDate(bucketEnd)}`,
@@ -239,7 +248,8 @@ export class ChartsAnalytics {
     checkins: HabitCheckin[],
     startDay: number,
     endDay: number,
-    todayDay: number
+    todayDay: number,
+    precomputedDayStats?: Map<number, { scheduled: number; done: number }>
   ): PerfectDaysSummary {
     const s = Math.min(startDay, endDay);
     const e = Math.min(Math.max(startDay, endDay), todayDay);
@@ -258,7 +268,9 @@ export class ChartsAnalytics {
       habits[0].startDay
     );
     const statsStart = Math.min(s, minHabitStart);
-    const dayStats = StreakCalculator.getPeriodDayStats(habits, checkins, statsStart, e, todayDay);
+    const dayStats =
+      precomputedDayStats ??
+      StreakCalculator.getPeriodDayStats(habits, checkins, statsStart, e, todayDay);
 
     let perfectDays = 0;
     let scheduledDaysWithHabits = 0;
@@ -315,34 +327,44 @@ export class ChartsAnalytics {
     checkins: HabitCheckin[],
     startDay: number,
     endDay: number,
-    todayDay: number
-  ): Map<number, HabitRowTrendInfo> {
+    todayDay: number,
+    preGrouped?: Map<string, HabitCheckin[]>
+  ): Map<string, HabitRowTrendInfo> {
     const s = Math.min(startDay, endDay);
     const e = Math.min(Math.max(startDay, endDay), todayDay);
-    const map = new Map<number, HabitRowTrendInfo>();
+    const map = new Map<string, HabitRowTrendInfo>();
     if (e < s) return map;
 
-    const doneByHabit = new Map<number, Set<number>>();
-    const habitById = new Map<number, Habit>();
-    for (const h of habits) habitById.set(h.id, h);
-    for (const c of checkins) {
-      const h = habitById.get(c.habitId);
-      if (!h || !HabitSchedule.isCheckinDoneForDay(h, c, c.dayIndex)) continue;
-      let set = doneByHabit.get(h.id);
-      if (!set) {
-        set = new Set<number>();
-        doneByHabit.set(h.id, set);
+    const doneByHabit = new Map<string, Set<number>>();
+    const checkinsByHabit = preGrouped ?? groupCheckinsByHabit(checkins);
+    for (const h of habits) {
+      const habitCheckins = checkinsByHabit.get(h.id);
+      if (!habitCheckins || habitCheckins.length === 0) continue;
+      let set: Set<number> | null = null;
+      for (const c of habitCheckins) {
+        if (!HabitSchedule.isCheckinDoneForDay(h, c, c.dayIndex)) continue;
+        if (!set) {
+          set = new Set<number>();
+          doneByHabit.set(h.id, set);
+        }
+        set.add(c.dayIndex);
       }
-      set.add(c.dayIndex);
     }
 
     for (const habit of habits) {
+      const habitCheckins = checkinsByHabit.get(habit.id) ?? [];
       const effStart = Math.max(habit.startDay, s);
       let deltaPct: number | null = null;
       if (e - effStart + 1 >= 6) {
         const mid = Math.floor((effStart + e) / 2);
-        const firstHalf = StreakCalculator.calculate(habit, checkins, effStart, mid, false);
-        const secondHalf = StreakCalculator.calculate(habit, checkins, mid + 1, e, e >= todayDay);
+        const firstHalf = StreakCalculator.calculate(habit, habitCheckins, effStart, mid, false);
+        const secondHalf = StreakCalculator.calculate(
+          habit,
+          habitCheckins,
+          mid + 1,
+          e,
+          e >= todayDay
+        );
         if (firstHalf.scheduledDays >= 2 && secondHalf.scheduledDays >= 2) {
           deltaPct = Math.round((secondHalf.completionRate - firstHalf.completionRate) * 100);
         }

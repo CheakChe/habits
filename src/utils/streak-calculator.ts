@@ -44,9 +44,10 @@ export class StreakCalculator {
     checkins: HabitCheckin[],
     startDay: number,
     endDay: number,
-    todayDay: number
+    todayDay: number,
+    preGrouped?: Map<string, HabitCheckin[]>
   ): HabitPeriodSummary[] {
-    return summarizeHabitsForRange(habits, checkins, startDay, endDay, todayDay);
+    return summarizeHabitsForRange(habits, checkins, startDay, endDay, todayDay, preGrouped);
   }
 
   public static summarizeHabitsForPeriod(

@@ -11,7 +11,8 @@ export function computeCrossDomainLoad(
   startDay: number,
   endDay: number,
   todayDay: number,
-  timeZone: string
+  timeZone: string,
+  precomputedDayStats?: Map<number, { scheduled: number; done: number }>
 ): CrossDomainLoadBucket[] {
   const buckets: Record<
     'light' | 'medium' | 'heavy',
@@ -48,14 +49,16 @@ export function computeCrossDomainLoad(
     ];
   }
 
-  const dayStats = StreakCalculator.getPeriodDayStats(habits, checkins, startDay, endDay, todayDay);
+  const dayStats =
+    precomputedDayStats ??
+    StreakCalculator.getPeriodDayStats(habits, checkins, startDay, endDay, todayDay);
 
-  const tasksPerDay = new Map<number, Set<number>>();
-  const registerTaskDay = (day: number, taskId: number) => {
+  const tasksPerDay = new Map<number, Set<string>>();
+  const registerTaskDay = (day: number, taskId: string) => {
     if (day < startDay || day > endDay) return;
     let set = tasksPerDay.get(day);
     if (!set) {
-      set = new Set<number>();
+      set = new Set<string>();
       tasksPerDay.set(day, set);
     }
     set.add(taskId);
@@ -128,7 +131,8 @@ export function computeMultiModeHeatmap(
   startDay: number,
   endDay: number,
   todayDay: number,
-  timeZone: string
+  timeZone: string,
+  precomputedDayStats?: Map<number, { scheduled: number; done: number }>
 ): MultiModeHeatmapData {
   const effectiveEnd = Math.min(endDay, todayDay);
   const maxWeeks = 104;
@@ -140,13 +144,9 @@ export function computeMultiModeHeatmap(
   const endWeekStart = CivilCalendar.startOfWeek(effectiveEnd);
   const weeksCount = Math.max(1, Math.floor((endWeekStart - firstWeekStart) / 7) + 1);
 
-  const habitStats = StreakCalculator.getPeriodDayStats(
-    habits,
-    checkins,
-    clampedStart,
-    effectiveEnd,
-    todayDay
-  );
+  const habitStats =
+    precomputedDayStats ??
+    StreakCalculator.getPeriodDayStats(habits, checkins, clampedStart, effectiveEnd, todayDay);
 
   const taskDayMap = new Map<number, { done: number; notDone: number; dueOpen: number }>();
   const getT = (d: number) => {

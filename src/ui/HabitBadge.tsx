@@ -1,5 +1,9 @@
 import { JSX, Match, Switch } from 'solid-js';
-import { HabitAppearance, HabitIconId } from '../utils/habit-appearance';
+import {
+  HabitBadge as HabitBadgeType,
+  HabitIconId,
+  normalizeHabitAppearance,
+} from '../types/domain';
 
 export function HabitIconSvg(props: { id: HabitIconId; class?: string }): JSX.Element {
   const cls = () => props.class ?? 'w-3.5 h-3.5';
@@ -264,44 +268,47 @@ export function HabitIconSvg(props: { id: HabitIconId; class?: string }): JSX.El
 }
 
 interface HabitBadgeProps {
-  appearanceRaw: string;
+  color: string;
+  badge?: HabitBadgeType;
   size?: 'xs' | 'sm' | 'md';
 }
 
 export function HabitBadge(props: HabitBadgeProps): JSX.Element {
-  const parsed = () => HabitAppearance.parse(props.appearanceRaw);
+  const appearance = () => normalizeHabitAppearance(props.color, props.badge);
+  const badge = () => appearance().badge ?? { kind: 'none' as const };
+  const color = () => appearance().color;
   const size = () => props.size ?? 'sm';
 
   return (
     <Switch>
-      <Match when={parsed().badge.kind === 'none'}>
+      <Match when={badge().kind === 'none'}>
         <span
           class={`shrink-0 rounded-full ${
             size() === 'md' ? 'h-3 w-3' : size() === 'xs' ? 'h-2 w-2' : 'h-2.5 w-2.5'
           }`}
-          style={{ 'background-color': parsed().color }}
+          style={{ 'background-color': color() }}
           aria-hidden="true"
         />
       </Match>
-      <Match when={parsed().badge.kind === 'icon'}>
+      <Match when={badge().kind === 'icon'}>
         <span
           class={`inline-flex shrink-0 items-center justify-center rounded-lg border ${
             size() === 'md' ? 'h-7 w-7' : size() === 'xs' ? 'h-5 w-5' : 'h-6 w-6'
           }`}
           style={{
-            'background-color': `${parsed().color}22`,
-            'border-color': `${parsed().color}45`,
-            color: parsed().color,
+            'background-color': `${color()}22`,
+            'border-color': `${color()}45`,
+            color: color(),
           }}
           aria-hidden="true"
         >
           <HabitIconSvg
-            id={(parsed().badge as { kind: 'icon'; id: HabitIconId }).id}
+            id={(badge() as { kind: 'icon'; id: HabitIconId }).id}
             class={size() === 'md' ? 'h-4 w-4' : size() === 'xs' ? 'h-3 w-3' : 'h-3.5 w-3.5'}
           />
         </span>
       </Match>
-      <Match when={parsed().badge.kind === 'emoji'}>
+      <Match when={badge().kind === 'emoji'}>
         <span
           class={`inline-flex shrink-0 items-center justify-center rounded-lg border leading-none select-none ${
             size() === 'md'
@@ -311,12 +318,12 @@ export function HabitBadge(props: HabitBadgeProps): JSX.Element {
                 : 'h-6 w-6 text-xs'
           }`}
           style={{
-            'background-color': `${parsed().color}1F`,
-            'border-color': `${parsed().color}40`,
+            'background-color': `${color()}1F`,
+            'border-color': `${color()}40`,
           }}
           aria-hidden="true"
         >
-          {(parsed().badge as { kind: 'emoji'; value: string }).value}
+          {(badge() as { kind: 'emoji'; value: string }).value}
         </span>
       </Match>
     </Switch>

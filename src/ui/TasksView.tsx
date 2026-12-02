@@ -8,7 +8,7 @@ import {
   TaskStatusFilterSelection,
   TodayBoard,
 } from '../utils/today-board';
-import { TasksViewData, createTasksDataSelector } from './board-selectors';
+import { TasksViewData, createTasksDataSelector } from '../store/board-selectors';
 import { MultiSelect } from './controls/MultiSelect';
 import { Select, SelectOption } from './controls/Select';
 import {
@@ -36,7 +36,7 @@ interface TasksViewProps {
   onEditTask: (task: Task) => void;
   onToggleTask: (task: Task) => Promise<void>;
   onScheduleTaskToday: (task: Task) => Promise<void>;
-  onDeleteTask: (taskId: number) => Promise<void>;
+  onDeleteTask: (taskId: string) => Promise<void>;
 }
 
 export function TasksView(props: TasksViewProps): JSX.Element {

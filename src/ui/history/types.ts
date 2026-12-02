@@ -1,5 +1,8 @@
+import type { PeriodComparisonView } from '../../store/history-selectors';
 import { DayCellTone } from '../../utils/date-range';
 import { StreakUnit } from '../../utils/streak-calculator';
+
+export type { PeriodComparisonView };
 
 export interface HeatmapDayCell {
   dayIndex: number;
@@ -30,11 +33,4 @@ export interface AnalyticsSummaryView {
   scheduledDays: number;
   completedScheduledDays: number;
   missedScheduledDays: number;
-}
-
-export interface PeriodComparisonView {
-  prevLabel: string;
-  habitRateDeltaPct: number | null;
-  taskDoneDelta: number | null;
-  taskRateDeltaPct: number | null;
 }

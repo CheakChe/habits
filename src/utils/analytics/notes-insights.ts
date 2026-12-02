@@ -1,4 +1,4 @@
-import { Habit, HabitNote } from '../../types/domain';
+import { Habit, HabitNote, compareEntityStrings } from '../../types/domain';
 import { CivilCalendar } from '../civil-calendar';
 import { HabitSchedule } from '../habit-schedule';
 import { NoteInsightEntry, NoteKeywordStat, NotesInsightsSummary } from './types';
@@ -106,13 +106,13 @@ const STOP_WORDS = new Set([
 
 export function computeNotesInsights(
   habits: Habit[],
-  targetHabitIds: Set<number>,
+  targetHabitIds: Set<string>,
   notes: HabitNote[],
-  doneByHabit: Map<number, Set<number>>,
+  doneByHabit: Map<string, Set<number>>,
   startDay: number,
   endDay: number
 ): NotesInsightsSummary {
-  const habitById = new Map<number, Habit>();
+  const habitById = new Map<string, Habit>();
   for (const h of habits) habitById.set(h.id, h);
 
   let notesOnDoneDays = 0;
@@ -154,6 +154,7 @@ export function computeNotesInsights(
       habitId: habit.id,
       habitName: habit.name,
       habitColor: habit.color,
+      ...(habit.badge ? { habitBadge: habit.badge } : {}),
       dayIndex: note.dayIndex,
       text: trimmed,
       status,
@@ -178,7 +179,7 @@ export function computeNotesInsights(
     }
   }
 
-  entries.sort((a, b) => b.dayIndex - a.dayIndex || a.habitId - b.habitId);
+  entries.sort((a, b) => b.dayIndex - a.dayIndex || compareEntityStrings(a.habitId, b.habitId));
 
   const topKeywords: NoteKeywordStat[] = Array.from(keywordMap.entries())
     .map(([word, stat]) => ({ word, ...stat }))

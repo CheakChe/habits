@@ -149,6 +149,19 @@ export class HabitSchedule {
     };
   }
 
+  private static readonly timelineCache = new WeakMap<
+    Habit,
+    {
+      historyRef: readonly HabitScheduleVersion[];
+      historyLen: number;
+      startDay: number;
+      weekdays: number;
+      weeklyTarget: number | null;
+      dailyTarget: number | null;
+      timeline: HabitScheduleVersion[];
+    }
+  >();
+
   public static getTimeline(habit: Habit): HabitScheduleVersion[] {
     const fallbackDt = normalizeDailyTarget(habit.dailyTarget);
     if (!habit.scheduleHistory || habit.scheduleHistory.length === 0) {
@@ -162,6 +175,19 @@ export class HabitSchedule {
         ),
       ];
     }
+    const cached = HabitSchedule.timelineCache.get(habit);
+    if (
+      cached &&
+      cached.historyRef === habit.scheduleHistory &&
+      cached.historyLen === habit.scheduleHistory.length &&
+      cached.startDay === habit.startDay &&
+      cached.weekdays === habit.weekdays &&
+      cached.weeklyTarget === habit.weeklyTarget &&
+      cached.dailyTarget === (habit.dailyTarget ?? null)
+    ) {
+      return cached.timeline;
+    }
+
     const norm = HabitSchedule.normalizeHistory(
       habit.startDay,
       habit.weekdays,
@@ -169,10 +195,20 @@ export class HabitSchedule {
       habit.scheduleHistory,
       fallbackDt
     );
-    if (norm.scheduleHistory && norm.scheduleHistory.length > 0) {
-      return norm.scheduleHistory;
-    }
-    return [buildVersionEntry(habit.startDay, norm.weekdays, norm.weeklyTarget, norm.dailyTarget)];
+    const timeline =
+      norm.scheduleHistory && norm.scheduleHistory.length > 0
+        ? norm.scheduleHistory
+        : [buildVersionEntry(habit.startDay, norm.weekdays, norm.weeklyTarget, norm.dailyTarget)];
+    HabitSchedule.timelineCache.set(habit, {
+      historyRef: habit.scheduleHistory,
+      historyLen: habit.scheduleHistory.length,
+      startDay: habit.startDay,
+      weekdays: habit.weekdays,
+      weeklyTarget: habit.weeklyTarget,
+      dailyTarget: habit.dailyTarget ?? null,
+      timeline,
+    });
+    return timeline;
   }
 
   public static getAtDay(habit: Habit, dayIndex: number): ResolvedHabitSchedule {
@@ -269,6 +305,9 @@ export class HabitSchedule {
     dayIndex: number
   ): boolean {
     if (!checkin) return false;
+    if (!HabitSchedule.hasAnyDailyTarget(habit)) {
+      return checkin.done;
+    }
     const activeTarget = HabitSchedule.getAtDay(habit, dayIndex).dailyTarget;
     if (activeTarget === null) {
       return checkin.done;

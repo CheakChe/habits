@@ -49,6 +49,7 @@ export class SessionManager {
   private gisTokenClient: GisTokenClient | null = null;
   private pendingGisRequest: PendingGisRequest | null = null;
   private authListeners = new Set<(state: SessionAuthState) => void>();
+  private static inFlightDefaultGisLoad: Promise<void> | null = null;
 
   constructor(deps: SessionManagerDependencies = {}) {
     this.storage =
@@ -85,6 +86,19 @@ export class SessionManager {
 
   public isUsingGis(): boolean {
     return this.oauthClientId !== null;
+  }
+
+  public preloadGisScript(): Promise<void> {
+    if (!this.isUsingGis()) {
+      return Promise.resolve();
+    }
+    if (this.getGisOAuth2Fn()) {
+      return Promise.resolve();
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return Promise.resolve();
+    }
+    return this.loadGisScriptFn().catch(() => undefined);
   }
 
   public getRememberedMode(): SessionMode | null {
@@ -404,8 +418,11 @@ export class SessionManager {
     if (window.google?.accounts?.oauth2) {
       return Promise.resolve();
     }
+    if (SessionManager.inFlightDefaultGisLoad) {
+      return SessionManager.inFlightDefaultGisLoad;
+    }
 
-    return new Promise<void>((resolve, reject) => {
+    const loadPromise = new Promise<void>((resolve, reject) => {
       const existing = document.querySelector<HTMLScriptElement>(`script[src="${GIS_SCRIPT_SRC}"]`);
       const script = existing ?? document.createElement('script');
 
@@ -415,6 +432,12 @@ export class SessionManager {
         window.clearTimeout(timeoutId);
       };
 
+      const removeDeadScript = () => {
+        if (!existing) {
+          script.remove?.();
+        }
+      };
+
       const handleLoad = () => {
         cleanup();
         resolve();
@@ -422,6 +445,7 @@ export class SessionManager {
 
       const handleError = () => {
         cleanup();
+        removeDeadScript();
         reject(new Error('Could not load Google Identity Services script.'));
       };
 
@@ -430,6 +454,7 @@ export class SessionManager {
         if (window.google?.accounts?.oauth2) {
           resolve();
         } else {
+          removeDeadScript();
           reject(new Error('Timed out waiting for Google Identity Services.'));
         }
       }, 10000);
@@ -443,7 +468,14 @@ export class SessionManager {
         script.defer = true;
         document.head.appendChild(script);
       }
+    }).finally(() => {
+      if (SessionManager.inFlightDefaultGisLoad === loadPromise) {
+        SessionManager.inFlightDefaultGisLoad = null;
+      }
     });
+
+    SessionManager.inFlightDefaultGisLoad = loadPromise;
+    return loadPromise;
   }
 }
 

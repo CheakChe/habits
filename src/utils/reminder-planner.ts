@@ -1,8 +1,10 @@
 import {
   DomainSnapshot,
   Habit,
+  HabitCheckin,
   ReminderSlot,
   Task,
+  compareByCreatedAtAndId,
   normalizeReminderSlotIds,
   normalizeReminderSlotLabel,
   normalizeReminderSlotTime,
@@ -164,23 +166,68 @@ export class ReminderPlanner {
 
   public static getTodayPendingSummary(
     snapshot: DomainSnapshot,
-    todayDay: number
+    todayDay: number,
+    getHabitCheckins?: (habitId: string) => HabitCheckin[]
   ): TodayPendingSummary {
-    const scheduledToday = TodayBoard.getScheduledHabits(
-      snapshot.habits,
-      todayDay,
-      snapshot.checkins
-    );
-    const habitById = new Map<number, Habit>();
-    for (const h of snapshot.habits) {
-      habitById.set(h.id, h);
-    }
-    const doneTodayIds = new Set<number>();
-    for (const c of snapshot.checkins) {
-      if (c.dayIndex !== todayDay) continue;
-      const habit = habitById.get(c.habitId);
-      if (habit && HabitSchedule.isCheckinDoneForDay(habit, c, todayDay)) {
-        doneTodayIds.add(c.habitId);
+    let scheduledToday: Habit[];
+    const doneTodayIds = new Set<string>();
+
+    if (getHabitCheckins) {
+      const weekStart = CivilCalendar.startOfWeek(todayDay);
+      const weekEnd = weekStart + 6;
+      scheduledToday = [];
+      for (const habit of snapshot.habits) {
+        if (habit.archivedAt !== null || habit.startDay > todayDay) {
+          continue;
+        }
+        const habitCheckins = getHabitCheckins(habit.id);
+        let todayEntry: HabitCheckin | undefined;
+        let weekCheckins: HabitCheckin[] | null = null;
+        const isFlex = HabitSchedule.getAtDay(habit, todayDay).weeklyTarget !== null;
+
+        for (let i = habitCheckins.length - 1; i >= 0; i--) {
+          const entry = habitCheckins[i];
+          if (entry.dayIndex === todayDay && !todayEntry) {
+            todayEntry = entry;
+          }
+          if (isFlex && entry.dayIndex >= weekStart && entry.dayIndex <= weekEnd) {
+            if (!weekCheckins) weekCheckins = [];
+            weekCheckins.push(entry);
+          }
+        }
+
+        if (todayEntry && HabitSchedule.isCheckinDoneForDay(habit, todayEntry, todayDay)) {
+          doneTodayIds.add(habit.id);
+        }
+
+        if (isFlex) {
+          const flex = TodayBoard.getFlexibleWeekStatus(habit, weekCheckins ?? [], todayDay);
+          if (
+            flex !== null &&
+            (flex.isDoneOnDay || (flex.isEligibleDay && flex.doneInWeek < flex.effectiveTarget))
+          ) {
+            scheduledToday.push(habit);
+          }
+        } else {
+          const sched = HabitSchedule.getAtDay(habit, todayDay);
+          if (CivilCalendar.isScheduled(sched.weekdays, todayDay)) {
+            scheduledToday.push(habit);
+          }
+        }
+      }
+      scheduledToday.sort(compareByCreatedAtAndId);
+    } else {
+      scheduledToday = TodayBoard.getScheduledHabits(snapshot.habits, todayDay, snapshot.checkins);
+      const habitById = new Map<string, Habit>();
+      for (const h of snapshot.habits) {
+        habitById.set(h.id, h);
+      }
+      for (const c of snapshot.checkins) {
+        if (c.dayIndex !== todayDay) continue;
+        const habit = habitById.get(c.habitId);
+        if (habit && HabitSchedule.isCheckinDoneForDay(habit, c, todayDay)) {
+          doneTodayIds.add(c.habitId);
+        }
       }
     }
 

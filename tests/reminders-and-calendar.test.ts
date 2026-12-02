@@ -81,7 +81,7 @@ test('ReminderPlanner getTodayPendingSummary counts remaining scheduled habits, 
   const snapshot = makeSnapshot({
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Daily Run',
         color: '#3B82F6',
         weekdays: 127,
@@ -92,7 +92,7 @@ test('ReminderPlanner getTodayPendingSummary counts remaining scheduled habits, 
         updatedAt: 1000,
       },
       {
-        id: 2,
+        id: 'h-2',
         name: 'Evening Read',
         color: '#22C55E',
         weekdays: 127,
@@ -103,7 +103,7 @@ test('ReminderPlanner getTodayPendingSummary counts remaining scheduled habits, 
         updatedAt: 1000,
       },
       {
-        id: 3,
+        id: 'h-3',
         name: 'Gym 2x/wk',
         color: '#F59E0B',
         weekdays: 127,
@@ -114,7 +114,7 @@ test('ReminderPlanner getTodayPendingSummary counts remaining scheduled habits, 
         updatedAt: 1000,
       },
       {
-        id: 4,
+        id: 'h-4',
         name: 'Swim 1x/wk (already met)',
         color: '#06B6D4',
         weekdays: 127,
@@ -126,13 +126,13 @@ test('ReminderPlanner getTodayPendingSummary counts remaining scheduled habits, 
       },
     ],
     checkins: [
-      { habitId: 1, dayIndex: TUESDAY_DAY, done: true, updatedAt: 2000 }, // Daily Run done today
-      { habitId: 3, dayIndex: MONDAY_DAY, done: true, updatedAt: 2000 }, // Gym 1/2 done this week -> still needed
-      { habitId: 4, dayIndex: MONDAY_DAY, done: true, updatedAt: 2000 }, // Swim 1/1 done this week -> met!
+      { habitId: 'h-1', dayIndex: TUESDAY_DAY, done: true, updatedAt: 2000 }, // Daily Run done today
+      { habitId: 'h-3', dayIndex: MONDAY_DAY, done: true, updatedAt: 2000 }, // Gym 1/2 done this week -> still needed
+      { habitId: 'h-4', dayIndex: MONDAY_DAY, done: true, updatedAt: 2000 }, // Swim 1/1 done this week -> met!
     ],
     tasks: [
       {
-        id: 10,
+        id: 't-10',
         title: 'Overdue Invoice',
         note: '',
         dueDay: MONDAY_DAY,
@@ -145,7 +145,7 @@ test('ReminderPlanner getTodayPendingSummary counts remaining scheduled habits, 
         updatedAt: 1000,
       },
       {
-        id: 11,
+        id: 't-11',
         title: 'Pay Rent',
         note: '',
         dueDay: TUESDAY_DAY,
@@ -158,7 +158,7 @@ test('ReminderPlanner getTodayPendingSummary counts remaining scheduled habits, 
         updatedAt: 1000,
       },
       {
-        id: 12,
+        id: 't-12',
         title: 'Future Task',
         note: '',
         dueDay: WEDNESDAY_DAY,
@@ -171,7 +171,7 @@ test('ReminderPlanner getTodayPendingSummary counts remaining scheduled habits, 
         updatedAt: 1000,
       },
       {
-        id: 13,
+        id: 't-13',
         title: 'Done Task',
         note: '',
         dueDay: TUESDAY_DAY,
@@ -184,7 +184,7 @@ test('ReminderPlanner getTodayPendingSummary counts remaining scheduled habits, 
         updatedAt: 2000,
       },
       {
-        id: 14,
+        id: 't-14',
         title: 'Deleted Task',
         note: '',
         dueDay: TUESDAY_DAY,
@@ -202,15 +202,15 @@ test('ReminderPlanner getTodayPendingSummary counts remaining scheduled habits, 
   const summary = ReminderPlanner.getTodayPendingSummary(snapshot, TUESDAY_DAY);
   assert.deepEqual(
     summary.unfinishedHabits.map((h) => h.id),
-    [2, 3]
+    ['h-2', 'h-3']
   );
   assert.deepEqual(
     summary.overdueTasks.map((t) => t.id),
-    [10]
+    ['t-10']
   );
   assert.deepEqual(
     summary.dueTodayTasks.map((t) => t.id),
-    [11]
+    ['t-11']
   );
   assert.equal(summary.unfinishedHabitsCount, 2);
   assert.equal(summary.openTasksCount, 2);
@@ -233,7 +233,7 @@ test('ReminderPlanner buildDesiredEvents enforces strict opt-in, omits today whe
     ],
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Unassigned Habit',
         color: '#3B82F6',
         weekdays: 127,
@@ -246,7 +246,7 @@ test('ReminderPlanner buildDesiredEvents enforces strict opt-in, omits today whe
     ],
     tasks: [
       {
-        id: 2,
+        id: 't-2',
         title: 'Unassigned Task',
         note: '',
         dueDay: MONDAY_DAY,
@@ -287,7 +287,7 @@ test('ReminderPlanner buildDesiredEvents enforces strict opt-in, omits today whe
     reminderSlots: [lateSlot],
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Meditate',
         color: '#3B82F6',
         weekdays: 127,
@@ -299,11 +299,11 @@ test('ReminderPlanner buildDesiredEvents enforces strict opt-in, omits today whe
         updatedAt: 1000,
       },
     ],
-    checkins: [{ habitId: 1, dayIndex: MONDAY_DAY, done: true, updatedAt: 2000 }],
+    checkins: [{ habitId: 'h-1', dayIndex: MONDAY_DAY, done: true, updatedAt: 2000 }],
     notes: [],
     tasks: [
       {
-        id: 2,
+        id: 't-2',
         title: 'Submit tax form',
         note: '',
         dueDay: WEDNESDAY_DAY,
@@ -489,7 +489,7 @@ test('CalendarReminderService enforces google auth and prepares/applies initial 
     ],
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Read',
         color: '#3B82F6',
         weekdays: 127,
@@ -611,7 +611,7 @@ test('CalendarReminderService deletes stale/completed events, updates changed da
     ],
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Read',
         color: '#3B82F6',
         weekdays: 127,
@@ -623,7 +623,7 @@ test('CalendarReminderService deletes stale/completed events, updates changed da
         updatedAt: 1000,
       },
     ],
-    checkins: [{ habitId: 1, dayIndex: TUESDAY_DAY, done: true, updatedAt: 5000 }],
+    checkins: [{ habitId: 'h-1', dayIndex: TUESDAY_DAY, done: true, updatedAt: 5000 }],
     notes: [],
     tasks: [],
   };
@@ -775,8 +775,8 @@ test('CalendarReminderService deletes stale/completed events, updates changed da
     () => service.prepareSyncPlan('google', 'tok-bad', snap, TUESDAY_DAY, prefs, 'UTC'),
     (err: unknown) => err instanceof NonRetryableError && /expired/i.test(err.message)
   );
-  // 401 unauthorized maps immediately to NonRetryableError without retrying (1 call per parallel preflight request)
-  assert.equal(attempts, 2);
+  // 401 unauthorized maps immediately to NonRetryableError without retrying (1 call for listAppCalendars)
+  assert.equal(attempts, 1);
 });
 
 test('CalendarReminderService reuses existing secondary calendar on a second device and removes duplicates', async (t) => {
@@ -798,7 +798,7 @@ test('CalendarReminderService reuses existing secondary calendar on a second dev
     ],
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Stretch',
         color: '#3B82F6',
         weekdays: 127,
@@ -885,7 +885,7 @@ test('CalendarReminderService reuses existing secondary calendar on a second dev
   assert.equal(deletedCalendarUrls.length, 1);
 });
 
-test('CalendarReminderService discovers calendarId via Drive appDataFolder when calendarList returns 403 and removes device duplicate', async (t) => {
+test('CalendarReminderService prioritizes synced calendarId and removes duplicate app calendars without touching Drive metadata', async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
@@ -904,7 +904,7 @@ test('CalendarReminderService discovers calendarId via Drive appDataFolder when 
     ],
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Meditate',
         color: '#3B82F6',
         weekdays: 127,
@@ -921,56 +921,30 @@ test('CalendarReminderService discovers calendarId via Drive appDataFolder when 
     tasks: [],
   };
 
-  // Phone previously created cal-phone locally, while PC published cal-pc to Drive appDataFolder
-  const phonePrefs = makePrefs({
+  // Synced HBT1 v11 delivers cal-pc while calendarList also shows a leftover cal-phone duplicate
+  const prefs = makePrefs({
     calendarEnabled: true,
-    calendarId: 'cal-phone',
+    calendarId: 'cal-pc',
     horizonDays: 1,
     taskReminderSlotId: null,
   });
 
-  let savedMetaBody = '';
   const deletedCalendars: string[] = [];
   globalThis.fetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = resolveFetchUrl(input);
     const method = init?.method ?? 'GET';
 
     if (method === 'GET' && url.includes('/users/me/calendarList')) {
-      // Realistic behavior under calendar.app.created scope alone
-      return Promise.resolve(new Response('Forbidden', { status: 403 }));
-    }
-    if (method === 'GET' && url.includes('/drive/v3/files?spaces=appDataFolder')) {
       return Promise.resolve(
         new Response(
-          JSON.stringify({ files: [{ id: 'meta-file-1', modifiedTime: '2026-11-22T00:00:00Z' }] }),
+          JSON.stringify({
+            items: [
+              { id: 'cal-pc', summary: 'Habits Reminders', timeZone: 'UTC' },
+              { id: 'cal-phone', summary: 'Habits Reminders', timeZone: 'UTC' },
+            ],
+          }),
           { status: 200 }
         )
-      );
-    }
-    if (method === 'GET' && url.endsWith('/drive/v3/files/meta-file-1?alt=media')) {
-      return Promise.resolve(
-        new Response(JSON.stringify({ calendarId: 'cal-pc', timeZone: 'UTC' }), {
-          status: 200,
-        })
-      );
-    }
-    if (method === 'PATCH' && url.includes('/upload/drive/v3/files/meta-file-1')) {
-      savedMetaBody =
-        typeof init?.body === 'string'
-          ? init.body
-          : init?.body instanceof Uint8Array
-            ? new TextDecoder().decode(init.body)
-            : '';
-      return Promise.resolve(new Response(JSON.stringify({ id: 'meta-file-1' }), { status: 200 }));
-    }
-    if (method === 'GET' && url.endsWith('/calendars/cal-pc')) {
-      return Promise.resolve(
-        new Response(JSON.stringify({ id: 'cal-pc', timeZone: 'UTC' }), { status: 200 })
-      );
-    }
-    if (method === 'GET' && url.endsWith('/calendars/cal-phone')) {
-      return Promise.resolve(
-        new Response(JSON.stringify({ id: 'cal-phone', timeZone: 'UTC' }), { status: 200 })
       );
     }
     if (method === 'GET' && url.includes('/calendars/cal-pc/events')) {
@@ -992,7 +966,7 @@ test('CalendarReminderService discovers calendarId via Drive appDataFolder when 
     'tok-phone',
     snap,
     TUESDAY_DAY,
-    phonePrefs,
+    prefs,
     'UTC'
   );
 
@@ -1004,183 +978,6 @@ test('CalendarReminderService discovers calendarId via Drive appDataFolder when 
   assert.equal(applied.calendarId, 'cal-pc');
   assert.equal(applied.duplicatesRemoved, 1);
   assert.deepEqual(deletedCalendars, ['cal-phone']);
-  assert.match(savedMetaBody, /"calendarId":"cal-pc"/);
-});
-
-test('CalendarReminderService.syncRemoteCalendarId pulls shared calendarId and falls back to POST when PATCH returns 404', async (t) => {
-  const originalFetch = globalThis.fetch;
-  t.after(() => {
-    globalThis.fetch = originalFetch;
-  });
-
-  let createdViaPost = false;
-  globalThis.fetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-    const url = resolveFetchUrl(input);
-    const method = init?.method ?? 'GET';
-
-    if (method === 'GET' && url.includes('/drive/v3/files?spaces=appDataFolder')) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({ files: [{ id: 'stale-file', modifiedTime: '2026-11-22T00:00:00Z' }] }),
-          { status: 200 }
-        )
-      );
-    }
-    if (method === 'GET' && url.endsWith('/drive/v3/files/stale-file?alt=media')) {
-      return Promise.resolve(new Response(JSON.stringify({ calendarId: null }), { status: 200 }));
-    }
-    if (method === 'GET' && url.endsWith('/calendars/cal-local')) {
-      return Promise.resolve(
-        new Response(JSON.stringify({ id: 'cal-local', timeZone: 'Europe/Moscow' }), {
-          status: 200,
-        })
-      );
-    }
-    if (method === 'PATCH' && url.includes('/upload/drive/v3/files/stale-file')) {
-      return Promise.resolve(new Response('Not Found', { status: 404 }));
-    }
-    if (method === 'POST' && url.endsWith('/upload/drive/v3/files?uploadType=multipart')) {
-      createdViaPost = true;
-      return Promise.resolve(new Response(JSON.stringify({ id: 'fresh-file' }), { status: 200 }));
-    }
-    return Promise.reject(new Error(`Unexpected fetch: ${method} ${url}`));
-  };
-
-  const service = new CalendarReminderService();
-  const published = await service.syncRemoteCalendarId(
-    'google',
-    'tok-1',
-    'cal-local',
-    'Europe/Moscow'
-  );
-  assert.equal(published?.calendarId, 'cal-local');
-  assert.equal(published?.timeZone, 'Europe/Moscow');
-  assert.equal(typeof published?.updatedAt, 'number');
-  assert.equal(createdViaPost, true);
-});
-
-test('CalendarReminderService.syncRemoteCalendarId resolves timeZone with last-write-wins even without a calendar and deleteReminderCalendar preserves timeZone', async (t) => {
-  const originalFetch = globalThis.fetch;
-  t.after(() => {
-    globalThis.fetch = originalFetch;
-  });
-
-  // Shared Drive metadata simulator
-  let remoteMeta: Record<string, unknown> | null = {
-    calendarId: null,
-    timeZone: 'Asia/Tokyo',
-    timeZoneUpdatedAt: 2000,
-    updatedAt: 2000,
-  };
-
-  const extractJsonFromMultipart = (
-    body: BodyInit | null | undefined
-  ): Record<string, unknown> | null => {
-    const raw =
-      typeof body === 'string'
-        ? body
-        : body instanceof Uint8Array
-          ? new TextDecoder().decode(body)
-          : '';
-    const parts = raw.split(/\r\n\r\n/);
-    if (parts.length < 3) return null;
-    const jsonPart = parts[parts.length - 1].split(/\r\n--/)[0];
-    return JSON.parse(jsonPart) as Record<string, unknown>;
-  };
-
-  globalThis.fetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-    const url = resolveFetchUrl(input);
-    const method = init?.method ?? 'GET';
-
-    if (method === 'GET' && url.includes('/drive/v3/files?spaces=appDataFolder')) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            files: remoteMeta ? [{ id: 'meta-tz-1', modifiedTime: '2026-11-22T00:00:00Z' }] : [],
-          }),
-          { status: 200 }
-        )
-      );
-    }
-    if (method === 'GET' && url.endsWith('/drive/v3/files/meta-tz-1?alt=media')) {
-      return Promise.resolve(new Response(JSON.stringify(remoteMeta), { status: 200 }));
-    }
-    if (
-      (method === 'PATCH' && url.includes('/upload/drive/v3/files/meta-tz-1')) ||
-      (method === 'POST' && url.endsWith('/upload/drive/v3/files?uploadType=multipart'))
-    ) {
-      const parsed = extractJsonFromMultipart(init?.body);
-      if (parsed) {
-        remoteMeta = parsed;
-      }
-      return Promise.resolve(new Response(JSON.stringify({ id: 'meta-tz-1' }), { status: 200 }));
-    }
-    if (method === 'GET' && url.endsWith('/calendars/cal-tz-1')) {
-      return Promise.resolve(
-        new Response(JSON.stringify({ id: 'cal-tz-1', timeZone: 'Asia/Tokyo' }), {
-          status: 200,
-        })
-      );
-    }
-    if (method === 'DELETE' && url.endsWith('/calendars/cal-tz-1')) {
-      return Promise.resolve(new Response(null, { status: 204 }));
-    }
-    return Promise.reject(new Error(`Unexpected fetch: ${method} ${url}`));
-  };
-
-  const service = new CalendarReminderService();
-
-  // 1) Without any calendar created yet, older local device pulls newer remote timeZone from Drive
-  const pulledNoCal = await service.syncRemoteCalendarId('google', 'tok-1', null, 'UTC', {
-    calendarEnabled: false,
-    taskReminderSlotId: null,
-    horizonDays: 3,
-    timeZoneUpdatedAt: 1000,
-  });
-  assert.equal(pulledNoCal?.calendarId, null);
-  assert.equal(pulledNoCal?.timeZone, 'Asia/Tokyo');
-  assert.equal(pulledNoCal?.timeZoneUpdatedAt, 2000);
-
-  // 2) Device with a newer local timeZone pushes it to Drive (even with no calendar yet)
-  const pushedNoCal = await service.syncRemoteCalendarId('google', 'tok-1', null, 'Europe/Berlin', {
-    calendarEnabled: false,
-    taskReminderSlotId: null,
-    horizonDays: 3,
-    timeZoneUpdatedAt: 5000,
-  });
-  assert.equal(pushedNoCal?.timeZone, 'Europe/Berlin');
-  assert.equal(pushedNoCal?.timeZoneUpdatedAt, 5000);
-  assert.equal(remoteMeta?.timeZone, 'Europe/Berlin');
-  assert.equal(remoteMeta?.timeZoneUpdatedAt, 5000);
-
-  // 3) When a calendar exists and remote has an even newer timeZone, local device pulls remote timeZone
-  remoteMeta = {
-    calendarId: 'cal-tz-1',
-    timeZone: 'America/New_York',
-    timeZoneUpdatedAt: 9000,
-    updatedAt: 9000,
-  };
-  const pulledWithCal = await service.syncRemoteCalendarId(
-    'google',
-    'tok-1',
-    'cal-tz-1',
-    'Europe/Berlin',
-    {
-      calendarEnabled: true,
-      taskReminderSlotId: null,
-      horizonDays: 3,
-      timeZoneUpdatedAt: 5000,
-    }
-  );
-  assert.equal(pulledWithCal?.calendarId, 'cal-tz-1');
-  assert.equal(pulledWithCal?.timeZone, 'America/New_York');
-  assert.equal(pulledWithCal?.timeZoneUpdatedAt, 9000);
-
-  // 4) Deleting reminder calendar clears calendarId to null but preserves synced timeZone
-  await service.deleteReminderCalendar('google', 'tok-1', 'cal-tz-1');
-  assert.equal(remoteMeta?.calendarId, null);
-  assert.equal(remoteMeta?.timeZone, 'America/New_York');
-  assert.equal(remoteMeta?.timeZoneUpdatedAt, 9000);
 });
 
 test('ReminderPlanner skips off-schedule weekdays for flexible weekly habits', () => {
@@ -1202,7 +999,7 @@ test('ReminderPlanner skips off-schedule weekdays for flexible weekly habits', (
     ],
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Workday Habit',
         color: '#3B82F6',
         weekdays: 0b0011111, // Mon-Fri only
@@ -1258,7 +1055,7 @@ test('ReminderPlanner buildDesiredEvents resolves scheduleHistory changes across
     ],
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Adaptive Routine',
         color: '#3B82F6',
         weekdays: 1 << 2, // Wed
@@ -1294,7 +1091,7 @@ test('ReminderPlanner buildDesiredEvents resolves scheduleHistory changes across
 
 test('ReminderPlanner evaluates measured habit checkins against active dailyTarget', () => {
   const habit: Habit = {
-    id: 1,
+    id: 'h-1',
     name: 'Focus',
     color: '#3B82F6',
     weekdays: 0b1111111,
@@ -1315,7 +1112,7 @@ test('ReminderPlanner evaluates measured habit checkins against active dailyTarg
   const monPartial = ReminderPlanner.getTodayPendingSummary(
     makeSnapshot({
       habits: [habit],
-      checkins: [{ habitId: 1, dayIndex: MONDAY_DAY, done: false, value: 10, updatedAt: 1000 }],
+      checkins: [{ habitId: 'h-1', dayIndex: MONDAY_DAY, done: false, value: 10, updatedAt: 1000 }],
     }),
     MONDAY_DAY
   );
@@ -1325,7 +1122,7 @@ test('ReminderPlanner evaluates measured habit checkins against active dailyTarg
   const monDone = ReminderPlanner.getTodayPendingSummary(
     makeSnapshot({
       habits: [habit],
-      checkins: [{ habitId: 1, dayIndex: MONDAY_DAY, done: true, value: 15, updatedAt: 1000 }],
+      checkins: [{ habitId: 'h-1', dayIndex: MONDAY_DAY, done: true, value: 15, updatedAt: 1000 }],
     }),
     MONDAY_DAY
   );
@@ -1335,7 +1132,7 @@ test('ReminderPlanner evaluates measured habit checkins against active dailyTarg
   const tueSteppedPending = ReminderPlanner.getTodayPendingSummary(
     makeSnapshot({
       habits: [habit],
-      checkins: [{ habitId: 1, dayIndex: TUESDAY_DAY, done: true, value: 15, updatedAt: 1000 }],
+      checkins: [{ habitId: 'h-1', dayIndex: TUESDAY_DAY, done: true, value: 15, updatedAt: 1000 }],
     }),
     TUESDAY_DAY
   );
@@ -1345,7 +1142,7 @@ test('ReminderPlanner evaluates measured habit checkins against active dailyTarg
   const tueDone = ReminderPlanner.getTodayPendingSummary(
     makeSnapshot({
       habits: [habit],
-      checkins: [{ habitId: 1, dayIndex: TUESDAY_DAY, done: true, value: 30, updatedAt: 1000 }],
+      checkins: [{ habitId: 'h-1', dayIndex: TUESDAY_DAY, done: true, value: 30, updatedAt: 1000 }],
     }),
     TUESDAY_DAY
   );
@@ -1387,7 +1184,7 @@ test('ReminderPlanner and CalendarReminderService support multiple dynamic slots
     ],
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Vitamins',
         color: '#3B82F6',
         weekdays: 127,
@@ -1399,7 +1196,7 @@ test('ReminderPlanner and CalendarReminderService support multiple dynamic slots
         updatedAt: 1000,
       },
       {
-        id: 2,
+        id: 'h-2',
         name: 'Journal',
         color: '#22C55E',
         weekdays: 127,
@@ -1411,7 +1208,7 @@ test('ReminderPlanner and CalendarReminderService support multiple dynamic slots
         updatedAt: 1000,
       },
       {
-        id: 3,
+        id: 'h-3',
         name: 'No Reminder Habit',
         color: '#A855F7',
         weekdays: 127,
@@ -1426,7 +1223,7 @@ test('ReminderPlanner and CalendarReminderService support multiple dynamic slots
     notes: [],
     tasks: [
       {
-        id: 10,
+        id: 't-10',
         title: 'Call bank',
         note: '',
         dueDay: MONDAY_DAY,
@@ -1677,63 +1474,25 @@ test('CalendarReminderService handles paginated calendarList/events, 404/401 err
   );
 });
 
-test('CalendarReminderService handles corrupt remote meta, duplicate meta cleanup, knownCalendarIds, and timezone PATCH', async (t) => {
+test('CalendarReminderService handles calendarList 403 via stored calendarId and patches secondary calendar timezone', async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
 
-  const deletedMetaFiles: string[] = [];
   let patchedCalTz = false;
 
   globalThis.fetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = resolveFetchUrl(input);
     const method = init?.method ?? 'GET';
 
-    if (method === 'GET' && url.includes('/drive/v3/files?spaces=appDataFolder')) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            files: [
-              { id: 'meta-main', modifiedTime: '2026-11-22T00:00:00Z' },
-              { id: 'meta-dup', modifiedTime: '2026-11-21T00:00:00Z' },
-            ],
-          }),
-          { status: 200 }
-        )
-      );
-    }
-    if (method === 'GET' && url.endsWith('/drive/v3/files/meta-main?alt=media')) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            calendarId: 'cal-remote',
-            knownCalendarIds: ['cal-older'],
-            timeZone: 'UTC',
-            timeZoneUpdatedAt: 1000,
-          }),
-          { status: 200 }
-        )
-      );
+    if (method === 'GET' && url.includes('/users/me/calendarList')) {
+      return Promise.resolve(new Response('Forbidden', { status: 403 }));
     }
     if (method === 'GET' && url.endsWith('/calendars/cal-remote')) {
       return Promise.resolve(
         new Response(JSON.stringify({ id: 'cal-remote', timeZone: 'UTC' }), { status: 200 })
       );
-    }
-    if (method === 'GET' && url.endsWith('/calendars/cal-local-second')) {
-      return Promise.resolve(
-        new Response(JSON.stringify({ id: 'cal-local-second', timeZone: 'UTC' }), {
-          status: 200,
-        })
-      );
-    }
-    if (method === 'PATCH' && url.includes('/upload/drive/v3/files/meta-main')) {
-      return Promise.resolve(new Response(JSON.stringify({ id: 'meta-main' }), { status: 200 }));
-    }
-    if (method === 'DELETE' && url.endsWith('/drive/v3/files/meta-dup')) {
-      deletedMetaFiles.push('meta-dup');
-      return Promise.resolve(new Response(null, { status: 204 }));
     }
     if (method === 'PATCH' && url.endsWith('/calendars/cal-remote')) {
       patchedCalTz = true;
@@ -1750,58 +1509,21 @@ test('CalendarReminderService handles corrupt remote meta, duplicate meta cleanu
   };
 
   const service = new CalendarReminderService();
-  const synced = await service.syncRemoteCalendarId(
+  const plan = await service.prepareSyncPlan(
     'google',
     'tok-1',
-    'cal-local-second',
-    'Europe/Kyiv',
-    {
-      calendarEnabled: true,
-      taskReminderSlotId: null,
-      horizonDays: 3,
-      timeZoneUpdatedAt: 5000,
-    }
+    makeSnapshot(),
+    MONDAY_DAY,
+    makePrefs({ calendarEnabled: true, calendarId: 'cal-remote', horizonDays: 1 }),
+    'Europe/Kyiv'
   );
-  assert.equal(synced?.calendarId, 'cal-remote');
-  assert.equal(synced?.timeZone, 'Europe/Kyiv');
-  assert.deepEqual(deletedMetaFiles, ['meta-dup']);
+  assert.equal(plan.calendarId, 'cal-remote');
+  assert.equal(plan.willCreateCalendar, false);
+  assert.equal(plan.willUpdateCalendarTz, true);
 
-  // applySyncPlan with willUpdateCalendarTz patches secondary calendar timezone
-  const applied = await service.applySyncPlan('google', 'tok-1', {
-    calendarId: 'cal-remote',
-    willCreateCalendar: false,
-    willUpdateCalendarTz: true,
-    duplicateCalendarIds: [],
-    timeZone: 'Europe/Kyiv',
-    todayDay: MONDAY_DAY,
-    todayCleared: false,
-    targetSignature: 'sig',
-    toCreate: [],
-    toUpdate: [],
-    toDelete: [],
-    unchangedCount: 0,
-    desiredEvents: [],
-  });
+  const applied = await service.applySyncPlan('google', 'tok-1', plan);
   assert.equal(patchedCalTz, true);
   assert.equal(applied.timeZone, 'Europe/Kyiv');
-
-  // Corrupt JSON in meta file returns null safely in syncRemoteCalendarId
-  globalThis.fetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-    const url = resolveFetchUrl(input);
-    const method = init?.method ?? 'GET';
-    if (method === 'GET' && url.includes('/drive/v3/files?spaces=appDataFolder')) {
-      return Promise.resolve(
-        new Response(JSON.stringify({ files: [{ id: 'meta-corrupt' }] }), { status: 200 })
-      );
-    }
-    if (method === 'GET' && url.endsWith('/drive/v3/files/meta-corrupt?alt=media')) {
-      return Promise.resolve(new Response('not valid json', { status: 200 }));
-    }
-    return Promise.resolve(new Response(null, { status: 200 }));
-  };
-
-  const nullResult = await service.syncRemoteCalendarId('google', 'tok-1', null, 'UTC');
-  assert.equal(nullResult, null);
 });
 
 test('CalendarReminderService handles 404 stored calendar fallback and 403 insufficient scope errors', async (t) => {
@@ -1897,7 +1619,7 @@ test('ReminderPlanner plans per-task reminderSlotIds independently and overrides
     notes: [],
     tasks: [
       {
-        id: 1,
+        id: 't-1',
         title: 'Task with explicit slots',
         note: '',
         dueDay: MONDAY_DAY,
@@ -1911,7 +1633,7 @@ test('ReminderPlanner plans per-task reminderSlotIds independently and overrides
         updatedAt: 1000,
       },
       {
-        id: 2,
+        id: 't-2',
         title: 'Task using default fallback',
         note: '',
         dueDay: MONDAY_DAY,
@@ -1961,4 +1683,46 @@ test('ReminderPlanner plans per-task reminderSlotIds independently and overrides
   );
   assert.match(withDefaultEvents[1].description, /Task using default fallback/);
   assert.doesNotMatch(withDefaultEvents[1].description, /Task with explicit slots/);
+});
+
+test('CalendarReminderService.deleteAllAppCalendars deletes all app calendars including knownCalendarId and tolerates 404', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const deletedCalendarIds: string[] = [];
+  globalThis.fetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = resolveFetchUrl(input);
+    const method = init?.method ?? 'GET';
+
+    if (method === 'GET' && url.includes('/users/me/calendarList')) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            items: [
+              { id: 'cal-1', summary: 'Habits Reminders', timeZone: 'UTC' },
+              { id: 'cal-2', summary: 'Habits Reminders', timeZone: 'UTC' },
+              { id: 'personal', summary: 'Personal', timeZone: 'UTC' },
+            ],
+          }),
+          { status: 200 }
+        )
+      );
+    }
+    if (method === 'DELETE' && url.includes('/calendars/')) {
+      const id = decodeURIComponent(url.split('/calendars/')[1] ?? '');
+      deletedCalendarIds.push(id);
+      if (id === 'cal-known-missing') {
+        return Promise.resolve(new Response('Not found', { status: 404 }));
+      }
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+    return Promise.reject(new Error(`Unexpected fetch: ${method} ${url}`));
+  };
+
+  const service = new CalendarReminderService();
+  const count = await service.deleteAllAppCalendars('google', 'tok', 'cal-known-missing');
+  assert.equal(count, 3);
+  assert.deepEqual(deletedCalendarIds.sort(), ['cal-1', 'cal-2', 'cal-known-missing']);
 });

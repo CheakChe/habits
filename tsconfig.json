@@ -12,9 +12,6 @@
     "allowJs": true,
     "jsx": "preserve",
     "jsxImportSource": "solid-js",
-    "paths": {
-      "@/*": ["./*"]
-    },
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "strict": true,

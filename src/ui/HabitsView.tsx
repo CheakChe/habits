@@ -3,7 +3,7 @@ import { DomainSnapshot, Habit, ReminderSlot } from '../types/domain';
 import { CivilCalendar } from '../utils/civil-calendar';
 import { HabitSchedule } from '../utils/habit-schedule';
 import { StreakCalculator } from '../utils/streak-calculator';
-import { HabitsViewData, createHabitsDataSelector } from './board-selectors';
+import { HabitsViewData, createHabitsDataSelector } from '../store/board-selectors';
 import { HabitBadge } from './HabitBadge';
 import { ArchiveIcon, ClockIcon, EditIcon, PlusIcon, RestoreIcon } from './Icons';
 import { ALL_WEEKDAYS_MASK } from './constants';
@@ -154,7 +154,7 @@ export function HabitsView(props: HabitsViewProps): JSX.Element {
                     <div class="min-w-0 flex-1 space-y-2">
                       <div class="flex items-start justify-between gap-3">
                         <div class="flex min-w-0 flex-1 items-start gap-3">
-                          <HabitBadge appearanceRaw={habit.color} size="md" />
+                          <HabitBadge color={habit.color} badge={habit.badge} size="md" />
                           <h2
                             class="line-clamp-2 text-base font-medium break-words text-ink"
                             title={habit.name}

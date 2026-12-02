@@ -2,6 +2,19 @@ import { Habit, HabitCheckin } from '../../types/domain';
 import { CivilCalendar } from '../civil-calendar';
 import { HabitSchedule } from '../habit-schedule';
 
+export function groupCheckinsByHabit(checkins: HabitCheckin[]): Map<string, HabitCheckin[]> {
+  const map = new Map<string, HabitCheckin[]>();
+  for (const entry of checkins) {
+    let list = map.get(entry.habitId);
+    if (!list) {
+      list = [];
+      map.set(entry.habitId, list);
+    }
+    list.push(entry);
+  }
+  return map;
+}
+
 export function buildHabitDoneSet(habit: Habit, checkins: HabitCheckin[]): Set<number> {
   const doneSet = new Set<number>();
   for (const entry of checkins) {

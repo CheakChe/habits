@@ -37,7 +37,6 @@
     "@testing-library/jest-dom": "^7.0.1",
     "@types/node": "^22.14.0",
     "@vitest/coverage-v8": "^5.1.1",
-    "autoprefixer": "^10.4.21",
     "cross-env": "^10.1.0",
     "dependency-cruiser": "^18.9.0",
     "eslint": "^10.15.0",
@@ -67,9 +66,5 @@
     "*.{json,css,md,yml,yaml,html}": [
       "prettier --write"
     ]
-  },
-  "optionalDependencies": {
-    "@emnapi/core": "2.0.0-beta.2",
-    "@emnapi/runtime": "2.0.0-beta.2"
   }
 }

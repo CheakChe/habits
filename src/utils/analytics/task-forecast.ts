@@ -365,19 +365,23 @@ export function computeWorkloadForecast(
     }
   }
 
-  // Track remaining flexible quota in the current week
+  // Track remaining flexible quota in the current week in a single pass
   const todayWs = CivilCalendar.startOfWeek(todayDay);
-  const doneInCurrentWeekByHabit = new Map<number, number>();
+  const todayWe = todayWs + 6;
+  const activeHabitById = new Map<string, Habit>();
+  const doneInCurrentWeekByHabit = new Map<string, number>();
   for (const h of habits) {
     if (h.archivedAt !== null) continue;
-    const doneCount = checkins.filter(
-      (c) =>
-        c.habitId === h.id &&
-        c.dayIndex >= Math.max(h.startDay, todayWs) &&
-        c.dayIndex <= todayWs + 6 &&
-        HabitSchedule.isCheckinDoneForDay(h, c, c.dayIndex)
-    ).length;
-    doneInCurrentWeekByHabit.set(h.id, doneCount);
+    activeHabitById.set(h.id, h);
+    doneInCurrentWeekByHabit.set(h.id, 0);
+  }
+  for (const c of checkins) {
+    if (c.dayIndex < todayWs || c.dayIndex > todayWe) continue;
+    const h = activeHabitById.get(c.habitId);
+    if (!h || c.dayIndex < h.startDay) continue;
+    if (HabitSchedule.isCheckinDoneForDay(h, c, c.dayIndex)) {
+      doneInCurrentWeekByHabit.set(h.id, (doneInCurrentWeekByHabit.get(h.id) ?? 0) + 1);
+    }
   }
 
   const forecast: WorkloadForecastDay[] = [];

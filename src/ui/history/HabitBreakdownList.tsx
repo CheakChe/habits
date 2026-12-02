@@ -2,20 +2,19 @@ import { For, JSX, Show } from 'solid-js';
 import { Habit } from '../../types/domain';
 import { HabitRowTrendInfo } from '../../utils/charts-analytics';
 import { DateRangeResolver } from '../../utils/date-range';
-import { HabitAppearance } from '../../utils/habit-appearance';
 import { HabitSchedule } from '../../utils/habit-schedule';
 import { HabitPeriodSummary } from '../../utils/streak-calculator';
 import { HabitBadge } from '../HabitBadge';
 
 interface HabitBreakdownListProps {
-  habitFilter: 'all' | number[];
+  habitFilter: 'all' | string[];
   targetHabits: Habit[];
   habitBreakdown: HabitPeriodSummary[];
-  habitTrends: Map<number, HabitRowTrendInfo>;
+  habitTrends: Map<string, HabitRowTrendInfo>;
   rangeLabel: string;
   effectiveRangeStart: number;
   effectiveRangeEnd: number;
-  onSelectHabitFilter: (filter: 'all' | number[]) => void;
+  onSelectHabitFilter: (filter: 'all' | string[]) => void;
 }
 
 export function HabitBreakdownList(props: HabitBreakdownListProps): JSX.Element {
@@ -61,7 +60,7 @@ export function HabitBreakdownList(props: HabitBreakdownListProps): JSX.Element 
                   >
                     <div class="flex items-start justify-between gap-3">
                       <div class="flex min-w-0 flex-1 items-start gap-2.5">
-                        <HabitBadge appearanceRaw={row.habit.color} size="sm" />
+                        <HabitBadge color={row.habit.color} badge={row.habit.badge} size="sm" />
                         <span
                           class="line-clamp-2 text-sm font-medium break-words text-ink"
                           title={row.habit.name}
@@ -101,7 +100,7 @@ export function HabitBreakdownList(props: HabitBreakdownListProps): JSX.Element 
                         class="h-full rounded-full transition-all"
                         style={{
                           width: `${pct()}%`,
-                          'background-color': HabitAppearance.getColor(row.habit.color),
+                          'background-color': row.habit.color,
                         }}
                       />
                     </div>

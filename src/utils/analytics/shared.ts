@@ -15,20 +15,33 @@ export function resolveTaskStatus(task: Task): TaskStatus {
   return task.done ? 'done' : 'open';
 }
 
-export function getHourInTimeZone(timestampMs: number, timeZone?: string): number {
-  const d = new Date(timestampMs);
-  if (!timeZone || timeZone === 'local') {
-    return d.getHours();
-  }
-  if (timeZone.toUpperCase() === 'UTC') {
-    return d.getUTCHours();
-  }
-  try {
-    const parts = new Intl.DateTimeFormat('en-US', {
+const HOUR_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
+function getHourFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = HOUR_FORMATTERS.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
       timeZone,
       hour: '2-digit',
       hour12: false,
-    }).formatToParts(d);
+    });
+    if (HOUR_FORMATTERS.size >= 32) {
+      HOUR_FORMATTERS.clear();
+    }
+    HOUR_FORMATTERS.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
+export function getHourInTimeZone(timestampMs: number, timeZone?: string): number {
+  if (!timeZone || timeZone === 'local') {
+    return new Date(timestampMs).getHours();
+  }
+  if (timeZone.toUpperCase() === 'UTC') {
+    return ((Math.floor(timestampMs / 3_600_000) % 24) + 24) % 24;
+  }
+  try {
+    const parts = getHourFormatter(timeZone).formatToParts(new Date(timestampMs));
     const raw = Number(parts.find((p) => p.type === 'hour')?.value);
     if (Number.isFinite(raw)) {
       return raw === 24 ? 0 : raw;
@@ -36,7 +49,7 @@ export function getHourInTimeZone(timestampMs: number, timeZone?: string): numbe
   } catch {
     // fallback below
   }
-  return d.getUTCHours();
+  return new Date(timestampMs).getUTCHours();
 }
 
 export function describeScheduleVersion(

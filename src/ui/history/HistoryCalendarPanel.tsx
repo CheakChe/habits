@@ -1,5 +1,5 @@
 import { For, JSX, Show, createEffect, createMemo, createSignal } from 'solid-js';
-import { DomainSnapshot, Habit, HabitCheckin } from '../../types/domain';
+import { DomainSnapshot, Habit, HabitCheckin, compareByCreatedAtAndId } from '../../types/domain';
 import { CivilCalendar } from '../../utils/civil-calendar';
 import { DayCellClassifier, DayCellTone } from '../../utils/date-range';
 import { HabitAppearance } from '../../utils/habit-appearance';
@@ -21,7 +21,7 @@ import {
 interface HistoryCalendarPanelProps {
   snapshot: DomainSnapshot;
   targetHabits: Habit[];
-  habitFilter: 'all' | number[];
+  habitFilter: 'all' | string[];
   todayDay: number;
   timeZone: string;
   viewYear: number;
@@ -30,11 +30,11 @@ interface HistoryCalendarPanelProps {
   onPrevMonth: () => void;
   onNextMonth: () => void;
   onSelectDay: (dayIndex: number) => void;
-  onChangeHabitFilter: (filter: 'all' | number[]) => void;
-  onToggleCheckin: (habitId: number, dayIndex: number, nextDone: boolean) => Promise<void>;
-  onSetCheckinValue: (habitId: number, dayIndex: number, value: number) => Promise<void>;
-  onIncrementCheckinValue: (habitId: number, dayIndex: number, delta: number) => Promise<void>;
-  onSaveNote: (habitId: number, dayIndex: number, text: string) => Promise<void>;
+  onChangeHabitFilter: (filter: 'all' | string[]) => void;
+  onToggleCheckin: (habitId: string, dayIndex: number, nextDone: boolean) => Promise<void>;
+  onSetCheckinValue: (habitId: string, dayIndex: number, value: number) => Promise<void>;
+  onIncrementCheckinValue: (habitId: string, dayIndex: number, delta: number) => Promise<void>;
+  onSaveNote: (habitId: string, dayIndex: number, text: string) => Promise<void>;
 }
 
 function calendarTileClass(tone: DayCellTone, isSelected: boolean): string {
@@ -62,7 +62,7 @@ function calendarTileClass(tone: DayCellTone, isSelected: boolean): string {
 }
 
 export function HistoryCalendarPanel(props: HistoryCalendarPanelProps): JSX.Element {
-  const [editingNoteHabitId, setEditingNoteHabitId] = createSignal<number | null>(null);
+  const [editingNoteHabitId, setEditingNoteHabitId] = createSignal<string | null>(null);
   const [noteDraft, setNoteDraft] = createSignal('');
 
   createEffect(() => {
@@ -101,7 +101,7 @@ export function HistoryCalendarPanel(props: HistoryCalendarPanelProps): JSX.Elem
   });
 
   const selectedDayHabits = createMemo(() =>
-    props.targetHabits.filter((h) => h.startDay <= props.selectedDay).sort((a, b) => a.id - b.id)
+    props.targetHabits.filter((h) => h.startDay <= props.selectedDay).sort(compareByCreatedAtAndId)
   );
 
   const selectedDayTasks = createMemo(() =>
@@ -257,7 +257,7 @@ export function HistoryCalendarPanel(props: HistoryCalendarPanelProps): JSX.Elem
                   if (target === null || target <= 0) return 0;
                   return Math.min(100, Math.round((currentValue() / target) * 100));
                 };
-                const accentColor = () => HabitAppearance.getColor(habit.color);
+                const accentColor = () => habit.color;
                 const scheduleStatusLabel = () => {
                   const day = props.selectedDay;
                   const sched = HabitSchedule.getAtDay(habit, day);
@@ -346,7 +346,7 @@ export function HistoryCalendarPanel(props: HistoryCalendarPanelProps): JSX.Elem
 
                       <div class="min-w-0 flex-1">
                         <div class="flex items-start gap-2">
-                          <HabitBadge appearanceRaw={habit.color} size="xs" />
+                          <HabitBadge color={habit.color} badge={habit.badge} size="xs" />
                           <p
                             class="line-clamp-2 text-sm font-medium break-words text-ink"
                             title={habit.name}

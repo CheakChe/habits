@@ -10,7 +10,7 @@ describe('HistoryChartsPanel', () => {
     const endDay = CivilCalendar.fromLocalDate(2026, 11, 25);
 
     const habit: Habit = {
-      id: 1,
+      id: 'h-1',
       name: 'Screen breaks',
       color: '#3B82F6',
       weekdays: 0x7f,
@@ -26,7 +26,7 @@ describe('HistoryChartsPanel', () => {
 
     const checkins: HabitCheckin[] = [
       {
-        habitId: 1,
+        habitId: 'h-1',
         dayIndex: startDay,
         done: true,
         value: 5,
@@ -132,7 +132,7 @@ describe('HistoryChartsPanel', () => {
     const onSelectHabitFilter = vi.fn();
 
     const habit1: Habit = {
-      id: 1,
+      id: 'h-1',
       name: 'Read Book',
       color: '#3B82F6',
       weekdays: 0x7f,
@@ -150,9 +150,10 @@ describe('HistoryChartsPanel', () => {
     };
 
     const habit2: Habit = {
-      id: 2,
+      id: 'h-2',
       name: 'Run',
-      color: '#22C55E|emoji:🏃',
+      color: '#22C55E',
+      badge: { kind: 'emoji', value: '🏃' },
       weekdays: 0x7f,
       weeklyTarget: 3,
       dailyTarget: 5,
@@ -164,15 +165,15 @@ describe('HistoryChartsPanel', () => {
     };
 
     const checkins: HabitCheckin[] = [
-      { habitId: 1, dayIndex: startDay, done: true, value: 20, updatedAt: 1 },
-      { habitId: 1, dayIndex: startDay + 2, done: true, value: 25, updatedAt: 1 },
-      { habitId: 1, dayIndex: endDay - 1, done: false, value: 10, updatedAt: 1 },
-      { habitId: 2, dayIndex: startDay + 1, done: true, value: 5, updatedAt: 1 },
+      { habitId: 'h-1', dayIndex: startDay, done: true, value: 20, updatedAt: 1 },
+      { habitId: 'h-1', dayIndex: startDay + 2, done: true, value: 25, updatedAt: 1 },
+      { habitId: 'h-1', dayIndex: endDay - 1, done: false, value: 10, updatedAt: 1 },
+      { habitId: 'h-2', dayIndex: startDay + 1, done: true, value: 5, updatedAt: 1 },
     ];
 
     const tasks: Task[] = [
       {
-        id: 101,
+        id: 't-101',
         title: 'Task Done',
         note: '',
         dueDay: startDay + 2,
@@ -185,7 +186,7 @@ describe('HistoryChartsPanel', () => {
         updatedAt: Date.UTC(2026, 10, 3),
       },
       {
-        id: 102,
+        id: 't-102',
         title: 'Task Missed',
         note: '',
         dueDay: startDay + 4,
@@ -198,7 +199,7 @@ describe('HistoryChartsPanel', () => {
         updatedAt: Date.UTC(2026, 10, 5),
       },
       {
-        id: 103,
+        id: 't-103',
         title: 'Task Archived',
         note: '',
         dueDay: startDay + 5,
@@ -219,8 +220,8 @@ describe('HistoryChartsPanel', () => {
         habitFilter="all"
         checkins={checkins}
         notes={[
-          { habitId: 1, dayIndex: startDay, text: 'Great morning read', updatedAt: 1 },
-          { habitId: 1, dayIndex: startDay + 2, text: 'Second note', updatedAt: 2 },
+          { habitId: 'h-1', dayIndex: startDay, text: 'Great morning read', updatedAt: 1 },
+          { habitId: 'h-1', dayIndex: startDay + 2, text: 'Second note', updatedAt: 2 },
         ]}
         tasks={tasks}
         effectiveRangeStart={startDay}
@@ -252,8 +253,8 @@ describe('HistoryChartsPanel', () => {
         }}
         habitTrends={
           new Map([
-            [1, { deltaPct: 15, bonusCount: 0 }],
-            [2, { deltaPct: -10, bonusCount: 2 }],
+            ['h-1', { deltaPct: 15, bonusCount: 0 }],
+            ['h-2', { deltaPct: -10, bonusCount: 2 }],
           ])
         }
         taskSummary={{
@@ -425,7 +426,7 @@ describe('HistoryChartsPanel', () => {
     expect(screen.getByText('↗ +15%')).toBeInTheDocument();
     expect(screen.getByText('↘ -10%')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /read book/i }));
-    expect(onSelectHabitFilter).toHaveBeenCalledWith([1]);
+    expect(onSelectHabitFilter).toHaveBeenCalledWith(['h-1']);
   });
 
   it('renders clean empty states when there are no scheduled habits or task outcomes', () => {

@@ -5,128 +5,127 @@ import {
   HabitNote,
   ReminderSlot,
   Task,
+  TrackerSettings,
+  compareByCreatedAtAndId,
+  compareByHabitIdAndDay,
+  hasMeaningfulTrackerSettings,
+  normalizeTrackerSettings,
 } from '../types/domain';
 
 export class SnapshotMerger {
+  private static mergeSettings(
+    localRaw: TrackerSettings | undefined,
+    remoteRaw: TrackerSettings | undefined,
+    mergedSlots: ReminderSlot[]
+  ): TrackerSettings | undefined {
+    const hasLocal = hasMeaningfulTrackerSettings(localRaw);
+    const hasRemote = hasMeaningfulTrackerSettings(remoteRaw);
+    if (!hasLocal && !hasRemote) {
+      return undefined;
+    }
+
+    let merged: TrackerSettings;
+    if (hasLocal && !hasRemote) {
+      merged = normalizeTrackerSettings(localRaw);
+    } else if (!hasLocal && hasRemote) {
+      merged = normalizeTrackerSettings(remoteRaw);
+    } else {
+      const local = normalizeTrackerSettings(localRaw);
+      const remote = normalizeTrackerSettings(remoteRaw);
+
+      let timeZone = local.timeZone;
+      let timeZoneUpdatedAt = local.timeZoneUpdatedAt;
+      if (remote.timeZoneUpdatedAt > local.timeZoneUpdatedAt) {
+        timeZone = remote.timeZone;
+        timeZoneUpdatedAt = remote.timeZoneUpdatedAt;
+      } else if (
+        remote.timeZoneUpdatedAt === local.timeZoneUpdatedAt &&
+        local.timeZone === 'UTC' &&
+        remote.timeZone !== 'UTC'
+      ) {
+        timeZone = remote.timeZone;
+      }
+
+      let remSource = local;
+      if (remote.remindersUpdatedAt > local.remindersUpdatedAt) {
+        remSource = remote;
+      } else if (
+        remote.remindersUpdatedAt === local.remindersUpdatedAt &&
+        local.calendarId === null &&
+        remote.calendarId !== null
+      ) {
+        remSource = remote;
+      }
+
+      merged = {
+        timeZone,
+        timeZoneUpdatedAt,
+        taskReminderSlotId: remSource.taskReminderSlotId,
+        horizonDays: remSource.horizonDays,
+        calendarEnabled: remSource.calendarEnabled,
+        calendarId: remSource.calendarId,
+        calendarTimeZone: remSource.calendarTimeZone,
+        remindersUpdatedAt: remSource.remindersUpdatedAt,
+      };
+    }
+
+    if (merged.taskReminderSlotId !== null) {
+      const referenced = mergedSlots.find((s) => s.id === merged.taskReminderSlotId);
+      if (referenced && referenced.deletedAt !== null) {
+        merged = { ...merged, taskReminderSlotId: null };
+      }
+    }
+
+    return hasMeaningfulTrackerSettings(merged) ? merged : undefined;
+  }
   public static merge(local: DomainSnapshot, remote: DomainSnapshot): DomainSnapshot {
-    // 1. Resolve offline habit ID collisions deterministically using immutable createdAt.
-    let nextHabitId = 1;
-    for (const h of remote.habits) {
-      if (h.id >= nextHabitId) nextHabitId = h.id + 1;
-    }
-    for (const h of local.habits) {
-      if (h.id >= nextHabitId) nextHabitId = h.id + 1;
-    }
-
-    const remoteHabitIdMap = new Map<number, number>();
-    const localHabitIdMap = new Map<number, number>();
-    const remoteById = new Map<number, Habit>();
-
-    for (const rh of remote.habits) {
-      remoteById.set(rh.id, rh);
-    }
-
-    const habitMap = new Map<number, Habit>();
+    // 1. Merge habits by immutable UUID using LWW on updatedAt
+    const habitMap = new Map<string, Habit>();
     for (const rh of remote.habits) {
       habitMap.set(rh.id, rh);
     }
-
     for (const lh of local.habits) {
-      const rh = remoteById.get(lh.id);
-      if (!rh) {
+      const existing = habitMap.get(lh.id);
+      if (!existing || lh.updatedAt >= existing.updatedAt) {
         habitMap.set(lh.id, lh);
-        continue;
-      }
-
-      if (lh.createdAt === rh.createdAt) {
-        // Same habit edited on both devices -> newest updatedAt wins
-        if (lh.updatedAt >= rh.updatedAt) {
-          habitMap.set(lh.id, lh);
-        }
-      } else {
-        // Offline ID collision: two distinct habits created independently!
-        // Earlier createdAt keeps the original id; later createdAt gets nextHabitId.
-        const newId = nextHabitId++;
-        if (lh.createdAt < rh.createdAt) {
-          habitMap.set(lh.id, lh);
-          habitMap.set(newId, { ...rh, id: newId });
-          remoteHabitIdMap.set(rh.id, newId);
-        } else {
-          habitMap.set(newId, { ...lh, id: newId });
-          localHabitIdMap.set(lh.id, newId);
-        }
       }
     }
 
-    // 2. Merge checkins after remapping any reassigned habitIds
+    // 2. Merge checkins by (habitId, dayIndex) using LWW on updatedAt
     const checkinMap = new Map<string, HabitCheckin>();
     for (const rc of remote.checkins) {
-      const mappedId = remoteHabitIdMap.get(rc.habitId) ?? rc.habitId;
-      const normalized = mappedId === rc.habitId ? rc : { ...rc, habitId: mappedId };
-      checkinMap.set(`${normalized.habitId}:${normalized.dayIndex}`, normalized);
+      checkinMap.set(`${rc.habitId}:${rc.dayIndex}`, rc);
     }
     for (const lc of local.checkins) {
-      const mappedId = localHabitIdMap.get(lc.habitId) ?? lc.habitId;
-      const normalized = mappedId === lc.habitId ? lc : { ...lc, habitId: mappedId };
-      const key = `${normalized.habitId}:${normalized.dayIndex}`;
+      const key = `${lc.habitId}:${lc.dayIndex}`;
       const existing = checkinMap.get(key);
-      if (!existing || normalized.updatedAt >= existing.updatedAt) {
-        checkinMap.set(key, normalized);
+      if (!existing || lc.updatedAt >= existing.updatedAt) {
+        checkinMap.set(key, lc);
       }
     }
 
-    // 3. Merge notes after remapping any reassigned habitIds
+    // 3. Merge notes by (habitId, dayIndex) using LWW on updatedAt
     const noteMap = new Map<string, HabitNote>();
     for (const rn of remote.notes) {
-      const mappedId = remoteHabitIdMap.get(rn.habitId) ?? rn.habitId;
-      const normalized = mappedId === rn.habitId ? rn : { ...rn, habitId: mappedId };
-      noteMap.set(`${normalized.habitId}:${normalized.dayIndex}`, normalized);
+      noteMap.set(`${rn.habitId}:${rn.dayIndex}`, rn);
     }
     for (const ln of local.notes) {
-      const mappedId = localHabitIdMap.get(ln.habitId) ?? ln.habitId;
-      const normalized = mappedId === ln.habitId ? ln : { ...ln, habitId: mappedId };
-      const key = `${normalized.habitId}:${normalized.dayIndex}`;
+      const key = `${ln.habitId}:${ln.dayIndex}`;
       const existing = noteMap.get(key);
-      if (!existing || normalized.updatedAt >= existing.updatedAt) {
-        noteMap.set(key, normalized);
+      if (!existing || ln.updatedAt >= existing.updatedAt) {
+        noteMap.set(key, ln);
       }
     }
 
-    // 4. Resolve offline task ID collisions & merge tombstones by updatedAt
-    let nextTaskId = 1;
-    for (const t of remote.tasks) {
-      if (t.id >= nextTaskId) nextTaskId = t.id + 1;
-    }
-    for (const t of local.tasks) {
-      if (t.id >= nextTaskId) nextTaskId = t.id + 1;
-    }
-
-    const remoteTaskById = new Map<number, Task>();
-    const taskMap = new Map<number, Task>();
+    // 4. Merge tasks & tombstones by immutable UUID using LWW on updatedAt
+    const taskMap = new Map<string, Task>();
     for (const rt of remote.tasks) {
-      remoteTaskById.set(rt.id, rt);
       taskMap.set(rt.id, rt);
     }
-
     for (const lt of local.tasks) {
-      const rt = remoteTaskById.get(lt.id);
-      if (!rt) {
+      const existing = taskMap.get(lt.id);
+      if (!existing || lt.updatedAt >= existing.updatedAt) {
         taskMap.set(lt.id, lt);
-        continue;
-      }
-
-      if (lt.createdAt === rt.createdAt) {
-        if (lt.updatedAt >= rt.updatedAt) {
-          taskMap.set(lt.id, lt);
-        }
-      } else {
-        const newId = nextTaskId++;
-        if (lt.createdAt < rt.createdAt) {
-          taskMap.set(lt.id, lt);
-          taskMap.set(newId, { ...rt, id: newId });
-        } else {
-          taskMap.set(newId, { ...lt, id: newId });
-        }
       }
     }
 
@@ -145,23 +144,27 @@ export class SnapshotMerger {
       (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)
     );
 
+    const mergedSettings = SnapshotMerger.mergeSettings(
+      local.settings,
+      remote.settings,
+      mergedSlots
+    );
+
     return {
-      habits: Array.from(habitMap.values()).sort((a, b) => a.id - b.id),
-      checkins: Array.from(checkinMap.values()).sort(
-        (a, b) => a.habitId - b.habitId || a.dayIndex - b.dayIndex
-      ),
-      notes: Array.from(noteMap.values()).sort(
-        (a, b) => a.habitId - b.habitId || a.dayIndex - b.dayIndex
-      ),
-      tasks: Array.from(taskMap.values()).sort((a, b) => a.id - b.id),
+      habits: Array.from(habitMap.values()).sort(compareByCreatedAtAndId),
+      checkins: Array.from(checkinMap.values()).sort(compareByHabitIdAndDay),
+      notes: Array.from(noteMap.values()).sort(compareByHabitIdAndDay),
+      tasks: Array.from(taskMap.values()).sort(compareByCreatedAtAndId),
       ...(mergedSlots.length > 0 ? { reminderSlots: mergedSlots } : {}),
+      ...(mergedSettings ? { settings: mergedSettings } : {}),
     };
   }
 
   /**
    * Rebases updatedAt timestamps on a restored historical snapshot so it stays
    * strictly newer than any known local or remote edits in LWW merges, while
-   * preserving immutable createdAt identities and completedDay history.
+   * preserving immutable createdAt identities, completedDay history, and the
+   * current live Google Calendar binding (calendarId/calendarTimeZone).
    */
   public static rebaseForRestore(
     target: DomainSnapshot,
@@ -185,6 +188,14 @@ export class SnapshotMerger {
       for (const s of snap.reminderSlots ?? []) {
         if (s.updatedAt > maxUpdatedAt) maxUpdatedAt = s.updatedAt;
       }
+      if (snap.settings) {
+        if (snap.settings.timeZoneUpdatedAt > maxUpdatedAt) {
+          maxUpdatedAt = snap.settings.timeZoneUpdatedAt;
+        }
+        if (snap.settings.remindersUpdatedAt > maxUpdatedAt) {
+          maxUpdatedAt = snap.settings.remindersUpdatedAt;
+        }
+      }
     };
 
     scan(target);
@@ -193,6 +204,43 @@ export class SnapshotMerger {
     }
 
     const restoreTs = Math.max(now, maxUpdatedAt + 1);
+
+    let liveSettings: TrackerSettings | undefined;
+    for (const snap of againstSnapshots) {
+      if (!hasMeaningfulTrackerSettings(snap.settings)) continue;
+      const cand = normalizeTrackerSettings(snap.settings);
+      if (
+        !liveSettings ||
+        cand.remindersUpdatedAt > liveSettings.remindersUpdatedAt ||
+        (cand.remindersUpdatedAt === liveSettings.remindersUpdatedAt &&
+          liveSettings.calendarId === null &&
+          cand.calendarId !== null)
+      ) {
+        liveSettings = cand;
+      }
+    }
+
+    let restoredSettings: TrackerSettings | undefined;
+    if (hasMeaningfulTrackerSettings(target.settings)) {
+      const targetNorm = normalizeTrackerSettings(target.settings);
+      const targetSlotDeleted =
+        targetNorm.taskReminderSlotId !== null &&
+        (target.reminderSlots ?? []).some(
+          (s) => s.id === targetNorm.taskReminderSlotId && s.deletedAt !== null
+        );
+      restoredSettings = {
+        timeZone: targetNorm.timeZone,
+        timeZoneUpdatedAt: restoreTs,
+        taskReminderSlotId: targetSlotDeleted ? null : targetNorm.taskReminderSlotId,
+        horizonDays: targetNorm.horizonDays,
+        calendarEnabled: targetNorm.calendarEnabled,
+        calendarId: liveSettings?.calendarId ?? null,
+        calendarTimeZone: liveSettings?.calendarTimeZone ?? null,
+        remindersUpdatedAt: restoreTs,
+      };
+    } else if (liveSettings) {
+      restoredSettings = liveSettings;
+    }
 
     return {
       habits: target.habits.map((h) => ({ ...h, updatedAt: restoreTs })),
@@ -204,6 +252,7 @@ export class SnapshotMerger {
             reminderSlots: target.reminderSlots.map((s) => ({ ...s, updatedAt: restoreTs })),
           }
         : {}),
+      ...(restoredSettings ? { settings: restoredSettings } : {}),
     };
   }
 }

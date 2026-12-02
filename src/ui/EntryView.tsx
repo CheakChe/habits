@@ -4,6 +4,7 @@ import { DriveIcon, ShieldIcon } from './Icons';
 interface EntryViewProps {
   onSelectGuest: () => void;
   onSelectGoogle: () => Promise<void>;
+  onPreloadGoogle?: () => void;
   isSigningIn: boolean;
   error: string | null;
 }
@@ -74,6 +75,9 @@ export function EntryView(props: EntryViewProps): JSX.Element {
               <button
                 type="button"
                 onClick={() => void props.onSelectGoogle()}
+                onPointerEnter={() => props.onPreloadGoogle?.()}
+                onFocus={() => props.onPreloadGoogle?.()}
+                onTouchStart={() => props.onPreloadGoogle?.()}
                 disabled={props.isSigningIn}
                 class="gsi-material-button w-full"
               >

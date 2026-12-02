@@ -59,25 +59,39 @@ export class CivilCalendar {
     return Math.floor(utcMs / MS_PER_DAY);
   }
 
+  private static readonly dayFormatters = new Map<string, Intl.DateTimeFormat>();
+
+  private static getDayFormatter(timeZone: string): Intl.DateTimeFormat {
+    let fmt = CivilCalendar.dayFormatters.get(timeZone);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+      if (CivilCalendar.dayFormatters.size >= 32) {
+        CivilCalendar.dayFormatters.clear();
+      }
+      CivilCalendar.dayFormatters.set(timeZone, fmt);
+    }
+    return fmt;
+  }
+
   /**
    * Converts a Unix ms timestamp into a civil dayIndex using device local timezone
    * (when timeZone is omitted or 'local') or an explicit IANA timezone such as 'UTC'.
    */
   public static fromTimestamp(timestampMs: number, timeZone?: string): number {
-    const d = new Date(timestampMs);
     if (!timeZone || timeZone === 'local') {
+      const d = new Date(timestampMs);
       return CivilCalendar.fromLocalDate(d.getFullYear(), d.getMonth() + 1, d.getDate());
     }
     if (timeZone.toUpperCase() === 'UTC') {
-      return CivilCalendar.fromLocalDate(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+      return Math.floor(timestampMs / MS_PER_DAY);
     }
     try {
-      const parts = new Intl.DateTimeFormat('en-CA', {
-        timeZone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).formatToParts(d);
+      const parts = CivilCalendar.getDayFormatter(timeZone).formatToParts(new Date(timestampMs));
       const year = Number(parts.find((p) => p.type === 'year')?.value);
       const month = Number(parts.find((p) => p.type === 'month')?.value);
       const day = Number(parts.find((p) => p.type === 'day')?.value);
@@ -87,7 +101,7 @@ export class CivilCalendar {
     } catch {
       // Fallback to UTC if an unsupported timezone string is provided.
     }
-    return CivilCalendar.fromLocalDate(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+    return Math.floor(timestampMs / MS_PER_DAY);
   }
 
   /**

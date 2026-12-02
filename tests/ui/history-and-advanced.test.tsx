@@ -16,7 +16,7 @@ const TODAY = CivilCalendar.fromLocalDate(2026, 11, 25);
 const SAMPLE_SNAPSHOT: DomainSnapshot = {
   habits: [
     {
-      id: 1,
+      id: 'h-1',
       name: 'Read',
       color: '#3B82F6',
       weekdays: 0x7f,
@@ -30,13 +30,13 @@ const SAMPLE_SNAPSHOT: DomainSnapshot = {
     },
   ],
   checkins: [
-    { habitId: 1, dayIndex: TODAY - 2, done: true, value: 25, updatedAt: Date.now() },
-    { habitId: 1, dayIndex: TODAY - 1, done: false, value: 0, updatedAt: Date.now() },
+    { habitId: 'h-1', dayIndex: TODAY - 2, done: true, value: 25, updatedAt: Date.now() },
+    { habitId: 'h-1', dayIndex: TODAY - 1, done: false, value: 0, updatedAt: Date.now() },
   ],
-  notes: [{ habitId: 1, dayIndex: TODAY - 1, text: 'Tired after work', updatedAt: Date.now() }],
+  notes: [{ habitId: 'h-1', dayIndex: TODAY - 1, text: 'Tired after work', updatedAt: Date.now() }],
   tasks: [
     {
-      id: 10,
+      id: 't-10',
       title: 'Finish report',
       note: 'Q4',
       dueDay: TODAY,
@@ -90,13 +90,13 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
     expect(screen.getByText('November 2026')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /toggle read for nov 25/i }));
-    expect(onToggleCheckin).toHaveBeenCalledWith(1, TODAY, true);
+    expect(onToggleCheckin).toHaveBeenCalledWith('h-1', TODAY, true);
 
     fireEvent.click(screen.getByRole('button', { name: /edit note for read/i }));
     const noteInput = screen.getByPlaceholderText(/day note/i);
     fireEvent.input(noteInput, { target: { value: 'Focused' } });
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
-    expect(onSaveNote).toHaveBeenCalledWith(1, TODAY, 'Focused');
+    expect(onSaveNote).toHaveBeenCalledWith('h-1', TODAY, 'Focused');
 
     // Switch tabs
     fireEvent.click(screen.getByRole('tab', { name: /charts/i }));
@@ -154,7 +154,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
     const richSnapshot: DomainSnapshot = {
       habits: [
         {
-          id: 1,
+          id: 'h-1',
           name: 'Flexible Yoga',
           color: '#22C55E',
           weekdays: 0x7f,
@@ -167,7 +167,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
           updatedAt: 1,
         },
         {
-          id: 2,
+          id: 'h-2',
           name: 'Measured Walk',
           color: '#3B82F6',
           weekdays: 0x7f,
@@ -185,17 +185,17 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
         },
       ],
       checkins: [
-        { habitId: 1, dayIndex: TODAY - 2, done: true, value: 1, updatedAt: Date.now() },
-        { habitId: 2, dayIndex: TODAY - 3, done: true, value: 12, updatedAt: Date.now() },
-        { habitId: 2, dayIndex: TODAY - 1, done: false, value: 4, updatedAt: Date.now() },
+        { habitId: 'h-1', dayIndex: TODAY - 2, done: true, value: 1, updatedAt: Date.now() },
+        { habitId: 'h-2', dayIndex: TODAY - 3, done: true, value: 12, updatedAt: Date.now() },
+        { habitId: 'h-2', dayIndex: TODAY - 1, done: false, value: 4, updatedAt: Date.now() },
       ],
       notes: [
-        { habitId: 2, dayIndex: TODAY - 3, text: 'Morning energy walk', updatedAt: 1 },
-        { habitId: 2, dayIndex: TODAY - 1, text: 'Morning fatigue', updatedAt: 2 },
+        { habitId: 'h-2', dayIndex: TODAY - 3, text: 'Morning energy walk', updatedAt: 1 },
+        { habitId: 'h-2', dayIndex: TODAY - 1, text: 'Morning fatigue', updatedAt: 2 },
       ],
       tasks: [
         {
-          id: 1,
+          id: 't-1',
           title: 'Done Task',
           note: 'Wrapped up',
           dueDay: TODAY,
@@ -208,7 +208,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
           updatedAt: Date.now(),
         },
         {
-          id: 2,
+          id: 't-2',
           title: 'Missed Task',
           note: 'Skipped',
           dueDay: TODAY,
@@ -221,7 +221,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
           updatedAt: Date.UTC(2026, 10, 25),
         },
         {
-          id: 3,
+          id: 't-3',
           title: 'Arch Task',
           note: '',
           dueDay: TODAY,
@@ -234,7 +234,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
           updatedAt: Date.UTC(2026, 10, 25),
         },
         {
-          id: 4,
+          id: 't-4',
           title: 'Due Today Open',
           note: 'Call bank',
           dueDay: TODAY,
@@ -256,7 +256,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
         timeZone="UTC"
         subTab="calendar"
         onSelectSubTab={onSelectSubTab}
-        habitFilter={[999]}
+        habitFilter={['missing-habit']}
         onChangeHabitFilter={onChangeHabitFilter}
         rangePreset="last_30"
         customStartDay={TODAY - 29}
@@ -323,7 +323,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
     const richSnapshot: DomainSnapshot = {
       habits: [
         {
-          id: 1,
+          id: 'h-1',
           name: 'Flexible Reading',
           color: '#22C55E',
           weekdays: 0x7f,
@@ -336,7 +336,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
           updatedAt: 1,
         },
         {
-          id: 2,
+          id: 'h-2',
           name: 'Running',
           color: '#3B82F6',
           weekdays: 0x7f,
@@ -355,28 +355,28 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
       ],
       checkins: [
         {
-          habitId: 1,
+          habitId: 'h-1',
           dayIndex: TODAY - 6,
           done: true,
           value: 1,
           updatedAt: Date.UTC(2026, 10, 19, 8),
         },
         {
-          habitId: 2,
+          habitId: 'h-2',
           dayIndex: TODAY - 10,
           done: true,
           value: 15,
           updatedAt: Date.UTC(2026, 10, 15, 9),
         },
         {
-          habitId: 2,
+          habitId: 'h-2',
           dayIndex: TODAY - 8,
           done: true,
           value: 5,
           updatedAt: Date.UTC(2026, 10, 17, 10),
         },
         {
-          habitId: 2,
+          habitId: 'h-2',
           dayIndex: TODAY - 1,
           done: false,
           value: 4,
@@ -384,12 +384,12 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
         },
       ],
       notes: [
-        { habitId: 2, dayIndex: TODAY - 10, text: 'Morning energy boost', updatedAt: 1 },
-        { habitId: 2, dayIndex: TODAY - 8, text: 'Morning focus session', updatedAt: 2 },
+        { habitId: 'h-2', dayIndex: TODAY - 10, text: 'Morning energy boost', updatedAt: 1 },
+        { habitId: 'h-2', dayIndex: TODAY - 8, text: 'Morning focus session', updatedAt: 2 },
       ],
       tasks: [
         {
-          id: 1,
+          id: 't-1',
           title: 'Weekly Sync',
           note: '',
           dueDay: TODAY - 3,
@@ -402,7 +402,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
           updatedAt: Date.UTC(2026, 10, 20),
         },
         {
-          id: 2,
+          id: 't-2',
           title: 'Overdue Bill',
           note: '',
           dueDay: TODAY - 4,
@@ -467,7 +467,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
     const snapshot: DomainSnapshot = {
       habits: [
         {
-          id: 1,
+          id: 'h-1',
           name: 'Workday Flex',
           color: '#22C55E',
           weekdays: 0b0011000, // Thu-Fri only; TODAY (2026-11-25) is Wednesday -> off-schedule
@@ -480,7 +480,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
           updatedAt: 1,
         },
         {
-          id: 2,
+          id: 'h-2',
           name: 'Hydrate',
           color: '#3B82F6',
           weekdays: 0x7f,
@@ -493,7 +493,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
           updatedAt: 1,
         },
       ],
-      checkins: [{ habitId: 2, dayIndex: TODAY, done: false, value: 3, updatedAt: 1 }],
+      checkins: [{ habitId: 'h-2', dayIndex: TODAY, done: false, value: 3, updatedAt: 1 }],
       notes: [],
       tasks: [],
     };
@@ -528,20 +528,20 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
     expect(screen.getByText(/3\/8 cups · scheduled/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /add 1 cups to hydrate/i }));
-    expect(onIncrementCheckinValue).toHaveBeenCalledWith(2, TODAY, 1);
+    expect(onIncrementCheckinValue).toHaveBeenCalledWith('h-2', TODAY, 1);
 
     fireEvent.click(screen.getByRole('button', { name: /edit note for workday flex/i }));
     const noteInput = screen.getByPlaceholderText(/day note/i);
     fireEvent.input(noteInput, { target: { value: 'Quick note' } });
     fireEvent.keyDown(noteInput, { key: 'Enter' });
-    expect(onSaveNote).toHaveBeenCalledWith(1, TODAY, 'Quick note');
+    expect(onSaveNote).toHaveBeenCalledWith('h-1', TODAY, 'Quick note');
   });
 
   it('memoizes AdvancedAnalytics.compute via createMemo when switching subtabs and updating UI filters', () => {
     const computeSpy = vi.spyOn(AdvancedAnalytics, 'compute');
     try {
       const [subTab, setSubTab] = createSignal<HistorySubTab>('calendar');
-      const [habitFilter, setHabitFilter] = createSignal<'all' | number[]>('all');
+      const [habitFilter, setHabitFilter] = createSignal<'all' | string[]>('all');
       const [heatmapMode, setHeatmapMode] = createSignal<AdvancedHeatmapMode>('combined');
       const [notesFilter, setNotesFilter] = createSignal<AdvancedNotesFilter>('all');
 
@@ -585,7 +585,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
       expect(computeSpy).toHaveBeenCalledTimes(1);
 
       // Changing habit filter recomputes
-      setHabitFilter([1]);
+      setHabitFilter(['h-1']);
       expect(computeSpy).toHaveBeenCalledTimes(2);
 
       // Leaving advanced tab and returning without data changes does not recompute

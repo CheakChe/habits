@@ -1,7 +1,6 @@
 import { For, JSX, Show, createMemo, createSignal } from 'solid-js';
 import { Habit, HabitCheckin } from '../../types/domain';
 import { ChartsAnalytics } from '../../utils/charts-analytics';
-import { HabitAppearance } from '../../utils/habit-appearance';
 import { HabitSchedule } from '../../utils/habit-schedule';
 import { Select, SelectOption } from '../controls/Select';
 import { HabitBadge } from '../HabitBadge';
@@ -14,7 +13,7 @@ interface MeasuredVolumeCardProps {
 }
 
 export function MeasuredVolumeCard(props: MeasuredVolumeCardProps): JSX.Element {
-  const [selectedVolumeHabitId, setSelectedVolumeHabitId] = createSignal<number | null>(null);
+  const [selectedVolumeHabitId, setSelectedVolumeHabitId] = createSignal<string | null>(null);
   const [hoveredVolumeKey, setHoveredVolumeKey] = createSignal<string | null>(null);
 
   const measuredHabits = createMemo(() =>
@@ -44,7 +43,7 @@ export function MeasuredVolumeCard(props: MeasuredVolumeCardProps): JSX.Element 
       props.effectiveRangeEnd
     );
     const maxVal = Math.max(1, ...buckets.map((b) => Math.max(b.actualTotal, b.targetTotal)));
-    const accentColor = HabitAppearance.getColor(habit.color);
+    const accentColor = habit.color;
     return { habit, buckets, summary, maxVal, accentColor };
   });
 
@@ -106,19 +105,20 @@ export function MeasuredVolumeCard(props: MeasuredVolumeCardProps): JSX.Element 
                   when={measuredHabits().length > 1}
                   fallback={
                     <div class="flex items-center gap-2 text-xs text-ink-secondary">
-                      <HabitBadge appearanceRaw={vol().habit.color} size="xs" />
+                      <HabitBadge color={vol().habit.color} badge={vol().habit.badge} size="xs" />
                       <span class="max-w-[160px] truncate">{vol().habit.name}</span>
                     </div>
                   }
                 >
-                  <Select<number>
+                  <Select<string>
                     ariaLabel="Select measured habit"
                     value={vol().habit.id}
-                    options={measuredHabits().map((h): SelectOption<number> => ({
+                    options={measuredHabits().map((h): SelectOption<string> => ({
                       value: h.id,
                       label: h.name,
                       hint: h.unit ?? undefined,
                       dotColor: h.color,
+                      dotBadge: h.badge,
                     }))}
                     onChange={(id) => {
                       setSelectedVolumeHabitId(id);

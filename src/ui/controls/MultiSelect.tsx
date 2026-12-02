@@ -87,7 +87,7 @@ export function MultiSelect<T extends string | number>(props: MultiSelectProps<T
     return picked
       .filter((o) => Boolean(o.dotColor))
       .slice(0, 2)
-      .map((o) => o.dotColor!);
+      .map((o) => ({ color: o.dotColor!, badge: o.dotBadge }));
   });
 
   const toggleValue = (val: T) => {
@@ -133,7 +133,7 @@ export function MultiSelect<T extends string | number>(props: MultiSelectProps<T
           <Show when={previewDots().length > 0}>
             <span class="inline-flex shrink-0 items-center gap-1">
               <For each={previewDots()}>
-                {(dot) => <HabitBadge appearanceRaw={dot} size="xs" />}
+                {(dot) => <HabitBadge color={dot.color} badge={dot.badge} size="xs" />}
               </For>
             </span>
           </Show>
@@ -235,7 +235,7 @@ export function MultiSelect<T extends string | number>(props: MultiSelectProps<T
                           <CheckIcon class="h-3 w-3" />
                         </span>
                         <Show when={option.dotColor}>
-                          {(dot) => <HabitBadge appearanceRaw={dot()} size="xs" />}
+                          {(dot) => <HabitBadge color={dot()} badge={option.dotBadge} size="xs" />}
                         </Show>
                         <span class="truncate font-medium">{option.label}</span>
                       </span>

@@ -4,7 +4,7 @@ import { CivilCalendar } from '../utils/civil-calendar';
 import { HabitAppearance } from '../utils/habit-appearance';
 import { HabitSchedule } from '../utils/habit-schedule';
 import { StreakCalculator } from '../utils/streak-calculator';
-import { TodayViewData, createTodayDataSelector } from './board-selectors';
+import { TodayViewData, createTodayDataSelector } from '../store/board-selectors';
 import { MeasuredQuickControls } from './controls/MeasuredQuickControls';
 import { HabitBadge } from './HabitBadge';
 import {
@@ -23,10 +23,10 @@ interface TodayViewProps {
   goalsExpanded: boolean;
   todayData?: TodayViewData | null;
   onToggleGoalsExpanded: () => void;
-  onToggleCheckin: (habitId: number, dayIndex: number, nextDone: boolean) => Promise<void>;
-  onSetCheckinValue: (habitId: number, dayIndex: number, value: number) => Promise<void>;
-  onIncrementCheckinValue: (habitId: number, dayIndex: number, delta: number) => Promise<void>;
-  onSaveNote: (habitId: number, dayIndex: number, text: string) => Promise<void>;
+  onToggleCheckin: (habitId: string, dayIndex: number, nextDone: boolean) => Promise<void>;
+  onSetCheckinValue: (habitId: string, dayIndex: number, value: number) => Promise<void>;
+  onIncrementCheckinValue: (habitId: string, dayIndex: number, delta: number) => Promise<void>;
+  onSaveNote: (habitId: string, dayIndex: number, text: string) => Promise<void>;
   onToggleTask: (task: Task) => Promise<void>;
   onQuickAddTask: (title: string, dueDay: number | null) => Promise<void>;
   onScheduleTaskToday: (task: Task) => Promise<void>;
@@ -35,7 +35,7 @@ interface TodayViewProps {
 }
 
 export function TodayView(props: TodayViewProps): JSX.Element {
-  const [expandedNoteHabitId, setExpandedNoteHabitId] = createSignal<number | null>(null);
+  const [expandedNoteHabitId, setExpandedNoteHabitId] = createSignal<string | null>(null);
   const [noteDraft, setNoteDraft] = createSignal('');
   const [quickTaskTitle, setQuickTaskTitle] = createSignal('');
   const [addingTask, setAddingTask] = createSignal(false);
@@ -69,7 +69,7 @@ export function TodayView(props: TodayViewProps): JSX.Element {
     setExpandedNoteHabitId(habit.id);
   };
 
-  const handleSaveNote = async (habitId: number) => {
+  const handleSaveNote = async (habitId: string) => {
     await props.onSaveNote(habitId, props.todayDay, noteDraft());
     setExpandedNoteHabitId(null);
   };
@@ -180,7 +180,7 @@ export function TodayView(props: TodayViewProps): JSX.Element {
                     if (target === null || target <= 0) return 0;
                     return Math.min(100, Math.round((currentValue() / target) * 100));
                   };
-                  const accentColor = () => HabitAppearance.getColor(habit.color);
+                  const accentColor = () => habit.color;
                   const existingNote = () => noteMap().get(habit.id) ?? '';
                   const isNoteOpen = () => expandedNoteHabitId() === habit.id;
                   const habitMetrics = () => todayData().habitMetricsMap.get(habit.id)!;
@@ -260,7 +260,7 @@ export function TodayView(props: TodayViewProps): JSX.Element {
 
                         <div class="min-w-0 flex-1">
                           <div class="flex items-start gap-2.5">
-                            <HabitBadge appearanceRaw={habit.color} size="sm" />
+                            <HabitBadge color={habit.color} badge={habit.badge} size="sm" />
                             <p
                               class={`line-clamp-2 text-sm font-medium break-words transition-colors ${
                                 isDone() ? 'text-ink-subtle line-through' : 'text-ink'

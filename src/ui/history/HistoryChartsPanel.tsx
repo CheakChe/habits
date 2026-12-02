@@ -13,12 +13,10 @@ import { TasksTimelineChart } from './TasksTimelineChart';
 import { AnalyticsSummaryView, HeatmapDataView, PeriodComparisonView } from './types';
 import { WeekdayRhythmCard } from './WeekdayRhythmCard';
 
-export type { PeriodComparisonView };
-
 interface HistoryChartsPanelProps {
   habits: Habit[];
   targetHabits: Habit[];
-  habitFilter: 'all' | number[];
+  habitFilter: 'all' | string[];
   checkins: HabitCheckin[];
   notes: HabitNote[];
   tasks: Task[];
@@ -29,7 +27,7 @@ interface HistoryChartsPanelProps {
   analyticsSummary: AnalyticsSummaryView;
   perfectDays: PerfectDaysSummary;
   prevComparison: PeriodComparisonView | null;
-  habitTrends: Map<number, HabitRowTrendInfo>;
+  habitTrends: Map<string, HabitRowTrendInfo>;
   taskSummary: TaskRangeSummary;
   taskOutcomeBuckets: TaskOutcomeBucket[];
   habitBreakdown: HabitPeriodSummary[];
@@ -37,7 +35,7 @@ interface HistoryChartsPanelProps {
   selectedDay: number;
   onSelectDay: (dayIndex: number) => void;
   onInspectDayInCalendar: (dayIndex: number) => void;
-  onSelectHabitFilter: (filter: 'all' | number[]) => void;
+  onSelectHabitFilter: (filter: 'all' | string[]) => void;
 }
 
 export function HistoryChartsPanel(props: HistoryChartsPanelProps): JSX.Element {

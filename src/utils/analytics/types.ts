@@ -182,9 +182,10 @@ export interface MultiModeHeatmapData {
 }
 
 export interface NoteInsightEntry {
-  habitId: number;
+  habitId: string;
   habitName: string;
   habitColor: string;
+  habitBadge?: import('../../types/domain').HabitBadge;
   dayIndex: number;
   text: string;
   status: 'done' | 'missed' | 'unscheduled';

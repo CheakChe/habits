@@ -3,7 +3,7 @@ import {
   DriveRevisionInspectResult,
   DriveRevisionMeta,
   MAX_REVISIONS_TO_KEEP,
-} from '../../sync/drive-sync-service';
+} from '../../types/sync';
 import { Helpers } from '../../utils/helpers';
 import { HistoryClockIcon, RestoreIcon } from '../Icons';
 import { ModalHeader, ModalShell } from './ModalShell';

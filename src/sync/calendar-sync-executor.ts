@@ -1,4 +1,5 @@
 import { DomainSnapshot, SessionMode } from '../types/domain';
+import { CalendarSyncApplyResult, CalendarSyncPlan } from '../types/sync';
 import { Helpers } from '../utils/helpers';
 import {
   DesiredReminderEvent,
@@ -7,227 +8,13 @@ import {
 } from '../utils/reminder-planner';
 import { CalendarApiClient, GoogleCalendarResource } from './calendar-api-client';
 
-export interface CalendarSyncPlan {
-  calendarId: string | null;
-  willCreateCalendar: boolean;
-  willUpdateCalendarTz: boolean;
-  duplicateCalendarIds: string[];
-  timeZone: string;
-  todayDay: number;
-  todayCleared: boolean;
-  toCreate: DesiredReminderEvent[];
-  toUpdate: { existingId: string; desired: DesiredReminderEvent }[];
-  toDelete: { existingId: string; summary: string; dayIndex: number | null }[];
-  unchangedCount: number;
-  targetSignature: string;
-  desiredEvents: DesiredReminderEvent[];
-}
-
-export interface CalendarSyncApplyResult {
-  calendarId: string;
-  timeZone: string;
-  created: number;
-  updated: number;
-  deleted: number;
-  duplicatesRemoved: number;
-  targetSignature: string;
-}
+export type { CalendarSyncApplyResult, CalendarSyncPlan };
 
 export class CalendarSyncExecutor {
   private readonly api: CalendarApiClient;
 
   constructor(api: CalendarApiClient = new CalendarApiClient()) {
     this.api = api;
-  }
-
-  public async syncRemoteCalendarId(
-    mode: SessionMode | null,
-    accessToken: string | null,
-    localCalendarId: string | null,
-    trackerTimeZone: string,
-    localPrefs?: Pick<
-      ReminderPreferences,
-      'taskReminderSlotId' | 'horizonDays' | 'calendarEnabled'
-    > & {
-      timeZoneUpdatedAt?: number;
-    }
-  ): Promise<{
-    calendarId: string | null;
-    timeZone: string | null;
-    timeZoneUpdatedAt?: number;
-    taskReminderSlotId?: string | null;
-    horizonDays?: number;
-    calendarEnabled?: boolean;
-    updatedAt?: number;
-  } | null> {
-    if (mode !== 'google' || !accessToken) return null;
-    try {
-      const state = await this.api.readRemoteReminderMeta(accessToken);
-      const remoteCalId = state.meta?.calendarId ?? null;
-      const localTz = ReminderPlanner.resolveCalendarTimeZone(trackerTimeZone);
-      const localTzUpdatedAt = localPrefs?.timeZoneUpdatedAt ?? 0;
-      const remoteTz =
-        state.meta?.timeZone && state.meta.timeZone.trim() ? state.meta.timeZone.trim() : null;
-      const remoteTzUpdatedAt =
-        typeof state.meta?.timeZoneUpdatedAt === 'number'
-          ? state.meta.timeZoneUpdatedAt
-          : remoteTz
-            ? (state.meta?.updatedAt ?? 0)
-            : 0;
-
-      // Determine winning timezone: remote wins if newer; local wins if newer (or remote unset and local non-UTC/explicit).
-      let winningTz = remoteTz ?? localTz;
-      let winningTzUpdatedAt = remoteTzUpdatedAt;
-      let tzChangedLocallyNeedsPush = false;
-
-      if (remoteTz && remoteTzUpdatedAt > localTzUpdatedAt) {
-        winningTz = remoteTz;
-        winningTzUpdatedAt = remoteTzUpdatedAt;
-      } else if (
-        localTzUpdatedAt > remoteTzUpdatedAt ||
-        (!remoteTz && (localTz !== 'UTC' || localTzUpdatedAt > 0))
-      ) {
-        winningTz = localTz;
-        winningTzUpdatedAt = localTzUpdatedAt > 0 ? localTzUpdatedAt : Date.now();
-        tzChangedLocallyNeedsPush = true;
-      }
-
-      if (remoteCalId) {
-        const remoteCalMeta = await Helpers.withRetry(() =>
-          this.api.fetchCalendarMeta(accessToken, remoteCalId)
-        );
-        if (remoteCalMeta && !remoteCalMeta.deleted && remoteCalMeta.id) {
-          let needsRemoteWrite = tzChangedLocallyNeedsPush;
-          let nextKnown = state.meta?.knownCalendarIds ?? [];
-
-          if (localCalendarId && localCalendarId !== remoteCalMeta.id) {
-            const localMeta = await Helpers.withRetry(() =>
-              this.api.fetchCalendarMeta(accessToken, localCalendarId)
-            );
-            if (
-              localMeta &&
-              !localMeta.deleted &&
-              localMeta.id &&
-              !nextKnown.includes(localMeta.id)
-            ) {
-              nextKnown = [...nextKnown, localMeta.id];
-              needsRemoteWrite = true;
-            }
-          }
-
-          const effectiveTz = remoteTz ? winningTz : (remoteCalMeta.timeZone ?? winningTz);
-          const now = Date.now();
-          if (needsRemoteWrite) {
-            await this.api.writeRemoteReminderMetaBestEffort(
-              accessToken,
-              {
-                ...state.meta,
-                calendarId: remoteCalMeta.id,
-                timeZone: effectiveTz,
-                timeZoneUpdatedAt: winningTzUpdatedAt,
-                ...(nextKnown.length > 0 ? { knownCalendarIds: nextKnown } : {}),
-                updatedAt: now,
-              },
-              state
-            );
-          }
-
-          return {
-            calendarId: remoteCalMeta.id,
-            timeZone: effectiveTz,
-            timeZoneUpdatedAt: winningTzUpdatedAt,
-            taskReminderSlotId: state.meta?.taskReminderSlotId,
-            horizonDays: state.meta?.horizonDays,
-            calendarEnabled: state.meta?.calendarEnabled,
-            updatedAt: needsRemoteWrite ? now : state.meta?.updatedAt,
-          };
-        }
-      }
-
-      if (localCalendarId) {
-        const localCalMeta = await Helpers.withRetry(() =>
-          this.api.fetchCalendarMeta(accessToken, localCalendarId)
-        );
-        if (localCalMeta && !localCalMeta.deleted && localCalMeta.id) {
-          const resolvedTz = tzChangedLocallyNeedsPush
-            ? winningTz
-            : (localCalMeta.timeZone ?? winningTz);
-          const resolvedTzUpdatedAt = winningTzUpdatedAt > 0 ? winningTzUpdatedAt : Date.now();
-          const now = Date.now();
-          await this.api.writeRemoteReminderMetaBestEffort(
-            accessToken,
-            {
-              calendarId: localCalMeta.id,
-              timeZone: resolvedTz,
-              timeZoneUpdatedAt: resolvedTzUpdatedAt,
-              ...(localPrefs
-                ? {
-                    taskReminderSlotId: localPrefs.taskReminderSlotId,
-                    horizonDays: localPrefs.horizonDays,
-                    calendarEnabled: localPrefs.calendarEnabled,
-                  }
-                : {}),
-              updatedAt: now,
-            },
-            state
-          );
-          return {
-            calendarId: localCalMeta.id,
-            timeZone: resolvedTz,
-            timeZoneUpdatedAt: resolvedTzUpdatedAt,
-            ...(localPrefs
-              ? {
-                  taskReminderSlotId: localPrefs.taskReminderSlotId,
-                  horizonDays: localPrefs.horizonDays,
-                  calendarEnabled: localPrefs.calendarEnabled,
-                }
-              : {}),
-            updatedAt: now,
-          };
-        }
-      }
-
-      // Even without a created Calendar yet, sync chosen timeZone between devices via Drive
-      if (tzChangedLocallyNeedsPush) {
-        const now = Date.now();
-        await this.api.writeRemoteReminderMetaBestEffort(
-          accessToken,
-          {
-            ...state.meta,
-            calendarId: null,
-            timeZone: winningTz,
-            timeZoneUpdatedAt: winningTzUpdatedAt,
-            updatedAt: now,
-          },
-          state
-        );
-        return {
-          calendarId: null,
-          timeZone: winningTz,
-          timeZoneUpdatedAt: winningTzUpdatedAt,
-          taskReminderSlotId: state.meta?.taskReminderSlotId,
-          horizonDays: state.meta?.horizonDays,
-          calendarEnabled: state.meta?.calendarEnabled,
-          updatedAt: now,
-        };
-      }
-
-      if (remoteTz) {
-        return {
-          calendarId: null,
-          timeZone: remoteTz,
-          timeZoneUpdatedAt: remoteTzUpdatedAt,
-          taskReminderSlotId: state.meta?.taskReminderSlotId,
-          horizonDays: state.meta?.horizonDays,
-          calendarEnabled: state.meta?.calendarEnabled,
-          updatedAt: state.meta?.updatedAt,
-        };
-      }
-
-      return null;
-    } catch {
-      return null;
-    }
   }
 
   public async prepareSyncPlan(
@@ -253,10 +40,7 @@ export class CalendarSyncExecutor {
       trackerTimeZone
     );
 
-    const [remoteState, appCalendars] = await Promise.all([
-      this.api.readRemoteReminderMeta(token),
-      this.api.listAppCalendars(token),
-    ]);
+    const appCalendars = await this.api.listAppCalendars(token);
 
     const appCalendarById = new Map<string, GoogleCalendarResource>();
     for (const cal of appCalendars) {
@@ -272,14 +56,10 @@ export class CalendarSyncExecutor {
       }
     };
 
-    // Priority: shared Drive appDataFolder ID -> sorted calendarList entries -> localStorage ID
-    addCandidate(remoteState.meta?.calendarId);
+    // Priority: synced snapshot calendarId -> sorted calendarList entries
+    addCandidate(prefs.calendarId);
     for (const cal of appCalendars) {
       addCandidate(cal.id);
-    }
-    addCandidate(prefs.calendarId);
-    for (const extraId of remoteState.meta?.knownCalendarIds ?? []) {
-      addCandidate(extraId);
     }
 
     const liveCalendars: GoogleCalendarResource[] = [];
@@ -399,10 +179,7 @@ export class CalendarSyncExecutor {
   public async applySyncPlan(
     mode: SessionMode | null,
     accessToken: string | null,
-    plan: CalendarSyncPlan,
-    prefs?: Pick<ReminderPreferences, 'taskReminderSlotId' | 'horizonDays' | 'calendarEnabled'> & {
-      timeZoneUpdatedAt?: number;
-    }
+    plan: CalendarSyncPlan
   ): Promise<CalendarSyncApplyResult> {
     const token = this.api.assertAuthorized(mode, accessToken);
     let calendarId = plan.calendarId;
@@ -440,22 +217,6 @@ export class CalendarSyncExecutor {
       duplicatesRemoved += 1;
     }
 
-    const now = Date.now();
-    await this.api.writeRemoteReminderMetaBestEffort(token, {
-      calendarId,
-      timeZone: plan.timeZone,
-      timeZoneUpdatedAt:
-        prefs?.timeZoneUpdatedAt && prefs.timeZoneUpdatedAt > 0 ? prefs.timeZoneUpdatedAt : now,
-      ...(prefs
-        ? {
-            taskReminderSlotId: prefs.taskReminderSlotId,
-            horizonDays: prefs.horizonDays,
-            calendarEnabled: true,
-          }
-        : {}),
-      updatedAt: now,
-    });
-
     return {
       calendarId,
       timeZone: plan.timeZone,
@@ -476,19 +237,30 @@ export class CalendarSyncExecutor {
     if (!calendarId.trim()) return;
 
     await this.api.deleteCalendarResource(token, calendarId);
-    const existingState = await this.api.readRemoteReminderMeta(token).catch(() => ({
-      fileId: null,
-      duplicateFileIds: [] as string[],
-      meta: null,
-    }));
-    await this.api.writeRemoteReminderMetaBestEffort(
-      token,
-      {
-        ...existingState.meta,
-        calendarId: null,
-        updatedAt: Date.now(),
-      },
-      existingState.fileId ? existingState : undefined
-    );
+  }
+
+  public async deleteAllAppCalendars(
+    mode: SessionMode | null,
+    accessToken: string | null,
+    knownCalendarId: string | null = null
+  ): Promise<number> {
+    const token = this.api.assertAuthorized(mode, accessToken);
+    const appCalendars = await this.api.listAppCalendars(token);
+    const ids = new Set<string>();
+    if (knownCalendarId && knownCalendarId.trim().length > 0) {
+      ids.add(knownCalendarId.trim());
+    }
+    for (const cal of appCalendars) {
+      if (cal.id && cal.id.trim().length > 0) {
+        ids.add(cal.id.trim());
+      }
+    }
+
+    let deletedCount = 0;
+    for (const id of ids) {
+      await this.api.deleteCalendarResource(token, id);
+      deletedCount += 1;
+    }
+    return deletedCount;
   }
 }

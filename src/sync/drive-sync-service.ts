@@ -1,12 +1,31 @@
 import { DomainSnapshot, SessionMode } from '../types/domain';
-import { Helpers, NonRetryableError } from '../utils/helpers';
+import {
+  ConfirmUploadOptions,
+  DriveRevisionInspectResult,
+  DriveRevisionListResult,
+  DriveRevisionMeta,
+  DriveRevisionRestoreResult,
+  MAX_REVISIONS_TO_KEEP,
+  SnapshotSummary,
+  SyncPreparationResult,
+} from '../types/sync';
+import { AuthError, Helpers, NonRetryableError } from '../utils/helpers';
 import { SnapshotCodec } from './snapshot-codec';
 import { SnapshotMerger } from './snapshot-merger';
 
 const SNAPSHOT_FILENAME = 'habits-snapshot.bin';
 const DRIVE_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files';
-export const MAX_REVISIONS_TO_KEEP = 10;
+
+export { MAX_REVISIONS_TO_KEEP };
+export type {
+  DriveRevisionInspectResult,
+  DriveRevisionListResult,
+  DriveRevisionMeta,
+  DriveRevisionRestoreResult,
+  SnapshotSummary,
+  SyncPreparationResult,
+};
 
 export class ConcurrentSyncError extends NonRetryableError {
   constructor(message: string) {
@@ -22,73 +41,52 @@ interface DriveFileMeta {
   version?: string;
 }
 
-export interface DriveRevisionMeta {
-  id: string;
-  modifiedTime?: string;
-  size?: number;
-  keepForever?: boolean;
-}
-
-export interface SnapshotSummary {
-  habitsCount: number;
-  checkinsCount: number;
-  notesCount: number;
-  tasksCount: number;
-  byteSize: number;
-}
-
-export interface SyncPreparationResult {
-  status: 'up-to-date' | 'needs-upload-confirm';
-  mergedSnapshot: DomainSnapshot;
-  mergedBytes: Uint8Array;
-  remoteFileId: string | null;
-  remoteVersion: string | null;
-  remoteModifiedTime: string | null;
-  duplicateFileIds?: string[];
-  localChanged: boolean;
-  summary: SnapshotSummary;
-}
-
-export interface DriveRevisionListResult {
-  fileId: string | null;
-  revisions: DriveRevisionMeta[];
-}
-
-export interface DriveRevisionInspectResult {
+interface DriveRemoteMeta {
   fileId: string;
-  revisionId: string;
-  snapshot: DomainSnapshot;
-  bytes: Uint8Array;
-  summary: SnapshotSummary;
-}
-
-export interface DriveRevisionRestoreResult {
-  fileId: string;
-  revisionId: string;
-  restoredSnapshot: DomainSnapshot;
-  restoredBytes: Uint8Array;
-  summary: SnapshotSummary;
+  version: string | null;
+  modifiedTime: string | null;
 }
 
 export class DriveSyncService {
   private lastSyncedBytes: Uint8Array | null = null;
+  private lastKnownRemoteMeta: DriveRemoteMeta | null = null;
 
   private ensureGoogleAccess(mode: SessionMode | null, accessToken: string | null): string {
     if (mode !== 'google') {
       throw new NonRetryableError('Sync is only available in Google Drive mode.');
     }
     if (!accessToken) {
-      throw new NonRetryableError('Google Drive session expired. Please reconnect your account.');
+      throw new AuthError(
+        'Google Drive session expired. Please reconnect your account.',
+        'expired'
+      );
     }
     return accessToken;
   }
 
-  private handleResponseError(res: Response): never {
-    if (res.status === 401 || res.status === 403) {
-      throw new NonRetryableError(
-        'Google Drive authorization expired or insufficient permissions.'
+  private async handleResponseError(res: Response): Promise<never> {
+    if (res.status === 401) {
+      throw new AuthError(
+        'Google Drive authorization expired or insufficient permissions.',
+        'expired'
       );
     }
+    if (res.status === 403) {
+      const bodyText = await res.text().catch(() => '');
+      if (
+        /rateLimitExceeded|userRateLimitExceeded|quotaExceeded|sharingRateLimitExceeded|dailyLimitExceeded|rate limit/i.test(
+          bodyText
+        )
+      ) {
+        throw new Error(`Google Drive temporary rate limit error (${res.status}).`);
+      }
+      throw new AuthError(
+        'Google Drive authorization expired or insufficient permissions.',
+        'insufficient_scope'
+      );
+    }
+    // Drive v3 multipart uploads ignore If-Match (verified against live API),
+    // so 412 is retained defensively and covered by unit tests.
     if (res.status === 412) {
       throw new ConcurrentSyncError('Google Drive snapshot changed concurrently.');
     }
@@ -130,7 +128,7 @@ export class DriveSyncService {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
-        this.handleResponseError(res);
+        await this.handleResponseError(res);
       }
       const data = (await res.json()) as { files?: DriveFileMeta[] };
       return this.sortFilesNewestFirst(data.files ?? []);
@@ -144,7 +142,7 @@ export class DriveSyncService {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
-        this.handleResponseError(res);
+        await this.handleResponseError(res);
       }
       const buffer = await res.arrayBuffer();
       return new Uint8Array(buffer);
@@ -162,7 +160,7 @@ export class DriveSyncService {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
-        this.handleResponseError(res);
+        await this.handleResponseError(res);
       }
       const buffer = await res.arrayBuffer();
       return new Uint8Array(buffer);
@@ -188,7 +186,7 @@ export class DriveSyncService {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (!res.ok) {
-          this.handleResponseError(res);
+          await this.handleResponseError(res);
         }
         return (await res.json()) as {
           revisions?: Array<{
@@ -263,7 +261,7 @@ export class DriveSyncService {
     token: string,
     remoteFileId: string | null,
     bytes: Uint8Array
-  ): Promise<void> {
+  ): Promise<DriveRemoteMeta | null> {
     const boundary = `habits_boundary_${Date.now().toString(36)}`;
     const metadata: Record<string, unknown> = remoteFileId
       ? { name: SNAPSHOT_FILENAME, mimeType: 'application/octet-stream' }
@@ -288,12 +286,15 @@ export class DriveSyncService {
     body.set(bytes, headerPart.byteLength);
     body.set(footerPart, headerPart.byteLength + bytes.byteLength);
 
-    const url = remoteFileId
-      ? `${DRIVE_UPLOAD_URL}/${encodeURIComponent(remoteFileId)}?uploadType=multipart`
-      : `${DRIVE_UPLOAD_URL}?uploadType=multipart`;
+    const baseUrl = remoteFileId
+      ? `${DRIVE_UPLOAD_URL}/${encodeURIComponent(remoteFileId)}`
+      : DRIVE_UPLOAD_URL;
+    const url = `${baseUrl}?uploadType=multipart&fields=id,modifiedTime,version`;
     const method = remoteFileId ? 'PATCH' : 'POST';
 
-    await Helpers.withRetry(async () => {
+    return Helpers.withRetry(async () => {
+      // Do not send If-Match on Drive v3 uploads: v3 omits `etag` from File metadata,
+      // does not expose HTTP ETag via CORS, and ignores If-Match on multipart PATCH.
       const res = await fetch(url, {
         method,
         headers: {
@@ -303,9 +304,54 @@ export class DriveSyncService {
         body,
       });
       if (!res.ok) {
-        this.handleResponseError(res);
+        await this.handleResponseError(res);
       }
+      try {
+        const text = await res.text();
+        if (!text.trim()) return null;
+        const parsed = JSON.parse(text) as Partial<DriveFileMeta>;
+        if (typeof parsed.id === 'string' && parsed.id.length > 0) {
+          return {
+            fileId: parsed.id,
+            version: parsed.version ?? null,
+            modifiedTime: parsed.modifiedTime ?? null,
+          };
+        }
+      } catch {
+        // Best-effort metadata parse
+      }
+      return null;
     });
+  }
+
+  public async isRemoteUnchanged(
+    mode: SessionMode | null,
+    accessToken: string | null
+  ): Promise<boolean> {
+    const known = this.lastKnownRemoteMeta;
+    if (!known || (!known.version && !known.modifiedTime)) {
+      return false;
+    }
+    const token = this.ensureGoogleAccess(mode, accessToken);
+    const remoteFiles = await this.findSnapshotFiles(token);
+    if (remoteFiles.length !== 1) {
+      return false;
+    }
+    const primary = remoteFiles[0];
+    if (primary.id !== known.fileId) {
+      return false;
+    }
+    if (known.version !== null) {
+      if (primary.version !== known.version) {
+        return false;
+      }
+    }
+    if (known.modifiedTime !== null) {
+      if (primary.modifiedTime !== known.modifiedTime) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private buildSummary(snapshot: DomainSnapshot, byteSize: number): SnapshotSummary {
@@ -377,6 +423,7 @@ export class DriveSyncService {
     for (const entry of decodedFiles) {
       mergedSnapshot = SnapshotMerger.merge(mergedSnapshot, entry.snapshot);
     }
+
     const mergedBytes = SnapshotCodec.pack(mergedSnapshot);
 
     const localChanged = !Helpers.bytesEqual(localBytes, mergedBytes);
@@ -387,6 +434,11 @@ export class DriveSyncService {
 
     if (!hasDuplicates && (!remoteDiffers || (matchesLastUpload && !localChanged))) {
       this.lastSyncedBytes = mergedBytes;
+      this.lastKnownRemoteMeta = {
+        fileId: primary.meta.id,
+        version: primary.meta.version ?? null,
+        modifiedTime: primary.meta.modifiedTime ?? null,
+      };
       return {
         status: 'up-to-date',
         mergedSnapshot,
@@ -416,7 +468,8 @@ export class DriveSyncService {
   public async confirmAndUpload(
     mode: SessionMode | null,
     accessToken: string | null,
-    preparation: SyncPreparationResult
+    preparation: SyncPreparationResult,
+    options: ConfirmUploadOptions = {}
   ): Promise<void> {
     const token = this.ensureGoogleAccess(mode, accessToken);
     const {
@@ -436,45 +489,56 @@ export class DriveSyncService {
       return;
     }
 
-    // Optimistic concurrency check: verify remote file wasn't created, updated, or duplicated since prepareSync
-    const latestFiles = await this.findSnapshotFiles(token);
-    if (remoteFileId === null && latestFiles.length > 0) {
-      throw new ConcurrentSyncError(
-        'Another device created a Google Drive snapshot while you were reviewing.'
-      );
-    }
-    if (remoteFileId !== null) {
-      const latestPrimary = latestFiles.find((f) => f.id === remoteFileId);
-      if (!latestPrimary) {
-        throw new ConcurrentSyncError('Remote Google Drive snapshot changed. Re-merging changes.');
-      }
-      const versionChanged =
-        remoteVersion !== null &&
-        latestPrimary.version !== undefined &&
-        latestPrimary.version !== remoteVersion;
-      const timeChanged =
-        remoteModifiedTime !== null &&
-        latestPrimary.modifiedTime !== undefined &&
-        latestPrimary.modifiedTime !== remoteModifiedTime;
-      const knownDuplicates = new Set(duplicateFileIds);
-      const unexpectedDuplicate = latestFiles.some(
-        (f) => f.id !== remoteFileId && !knownDuplicates.has(f.id)
-      );
-      if (versionChanged || timeChanged || unexpectedDuplicate) {
+    // Pre-upload check closes the modal review window by verifying remote metadata
+    // right before PATCH; any residual ~100-300ms network race is recoverable via
+    // preserved Drive revisions (MAX_REVISIONS_TO_KEEP) and SnapshotMerger on next sync.
+    if (!options.skipPrecheck) {
+      const latestFiles = await this.findSnapshotFiles(token);
+      if (remoteFileId === null && latestFiles.length > 0) {
         throw new ConcurrentSyncError(
-          'Another device updated Google Drive while you were reviewing.'
+          'Another device created a Google Drive snapshot while you were reviewing.'
         );
+      }
+      if (remoteFileId !== null) {
+        const latestPrimary = latestFiles.find((f) => f.id === remoteFileId);
+        if (!latestPrimary) {
+          throw new ConcurrentSyncError(
+            'Remote Google Drive snapshot changed. Re-merging changes.'
+          );
+        }
+        const versionChanged =
+          remoteVersion !== null &&
+          latestPrimary.version !== undefined &&
+          latestPrimary.version !== remoteVersion;
+        const timeChanged =
+          remoteModifiedTime !== null &&
+          latestPrimary.modifiedTime !== undefined &&
+          latestPrimary.modifiedTime !== remoteModifiedTime;
+        const knownDuplicates = new Set(duplicateFileIds);
+        const unexpectedDuplicate = latestFiles.some(
+          (f) => f.id !== remoteFileId && !knownDuplicates.has(f.id)
+        );
+        if (versionChanged || timeChanged || unexpectedDuplicate) {
+          throw new ConcurrentSyncError(
+            'Another device updated Google Drive while you were reviewing.'
+          );
+        }
       }
     }
 
-    await this.uploadMultipartSnapshot(token, remoteFileId, mergedBytes);
+    const uploadedMeta = await this.uploadMultipartSnapshot(token, remoteFileId, mergedBytes);
     this.lastSyncedBytes = mergedBytes;
+    if (uploadedMeta) {
+      this.lastKnownRemoteMeta = uploadedMeta;
+    } else if (remoteFileId) {
+      this.lastKnownRemoteMeta = null;
+    }
 
     for (const dupId of duplicateFileIds) {
       await this.deleteDriveFileBestEffort(token, dupId);
     }
 
-    if (remoteFileId !== null) {
+    if (remoteFileId !== null && !options.skipRevisionPrune) {
       await this.pruneOldRevisionsBestEffort(token, remoteFileId, MAX_REVISIONS_TO_KEEP);
     }
   }
@@ -545,8 +609,9 @@ export class DriveSyncService {
     const restoredSnapshot = SnapshotMerger.rebaseForRestore(inspected.snapshot, againstSnapshots);
     const restoredBytes = SnapshotCodec.pack(restoredSnapshot);
 
-    await this.uploadMultipartSnapshot(token, fileId, restoredBytes);
+    const uploadedMeta = await this.uploadMultipartSnapshot(token, fileId, restoredBytes);
     this.lastSyncedBytes = restoredBytes;
+    this.lastKnownRemoteMeta = uploadedMeta ?? null;
     await this.pruneOldRevisionsBestEffort(token, fileId, MAX_REVISIONS_TO_KEEP);
 
     return {
@@ -558,7 +623,71 @@ export class DriveSyncService {
     };
   }
 
+  public async deleteAllRemoteData(
+    mode: SessionMode | null,
+    accessToken: string | null
+  ): Promise<number> {
+    const token = this.ensureGoogleAccess(mode, accessToken);
+    const fileIds: string[] = [];
+    let pageToken: string | undefined;
+
+    for (let page = 0; page < 20; page++) {
+      const params = new URLSearchParams({
+        spaces: 'appDataFolder',
+        fields: 'files(id),nextPageToken',
+        pageSize: '100',
+      });
+      if (pageToken) {
+        params.set('pageToken', pageToken);
+      }
+      const listUrl = `${DRIVE_FILES_URL}?${params.toString()}`;
+      const data = await Helpers.withRetry(async () => {
+        const res = await fetch(listUrl, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) {
+          await this.handleResponseError(res);
+        }
+        return (await res.json()) as {
+          files?: Array<{ id?: string }>;
+          nextPageToken?: string;
+        };
+      });
+
+      for (const file of data.files ?? []) {
+        if (typeof file.id === 'string' && file.id.length > 0 && !fileIds.includes(file.id)) {
+          fileIds.push(file.id);
+        }
+      }
+
+      if (!data.nextPageToken) break;
+      pageToken = data.nextPageToken;
+    }
+
+    let deletedCount = 0;
+    for (const fileId of fileIds) {
+      const deleteUrl = `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}`;
+      await Helpers.withRetry(async () => {
+        const res = await fetch(deleteUrl, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.status === 404) {
+          return;
+        }
+        if (!res.ok) {
+          await this.handleResponseError(res);
+        }
+      });
+      deletedCount += 1;
+    }
+
+    this.resetUploadCache();
+    return deletedCount;
+  }
+
   public resetUploadCache(): void {
     this.lastSyncedBytes = null;
+    this.lastKnownRemoteMeta = null;
   }
 }

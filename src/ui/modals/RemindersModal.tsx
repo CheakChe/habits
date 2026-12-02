@@ -1,5 +1,5 @@
 import { For, JSX, Show, createEffect, createSignal, untrack } from 'solid-js';
-import { CalendarSyncPlan } from '../../sync/calendar-reminder-service';
+import { CalendarSyncPlan } from '../../types/sync';
 import {
   DomainSnapshot,
   ReminderSlot,

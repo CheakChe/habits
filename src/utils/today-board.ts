@@ -1,4 +1,11 @@
-import { Habit, HabitCheckin, Task, TaskStatus } from '../types/domain';
+import {
+  Habit,
+  HabitCheckin,
+  Task,
+  TaskStatus,
+  compareByCreatedAtAndId,
+  compareEntityStrings,
+} from '../types/domain';
 import { CivilCalendar } from './civil-calendar';
 import { HabitSchedule } from './habit-schedule';
 
@@ -144,19 +151,45 @@ export class TodayBoard {
     dayIndex: number,
     checkins: HabitCheckin[] = []
   ): Habit[] {
+    const weekStart = CivilCalendar.startOfWeek(dayIndex);
+    const weekEnd = weekStart + 6;
+    let weekCheckinsByHabit: Map<string, HabitCheckin[]> | null = null;
+    if (checkins.length > 0) {
+      for (const habit of habits) {
+        if (habit.archivedAt !== null || habit.startDay > dayIndex) continue;
+        if (HabitSchedule.getAtDay(habit, dayIndex).weeklyTarget !== null) {
+          weekCheckinsByHabit = new Map<string, HabitCheckin[]>();
+          for (const entry of checkins) {
+            if (entry.dayIndex < weekStart || entry.dayIndex > weekEnd) continue;
+            let list = weekCheckinsByHabit.get(entry.habitId);
+            if (!list) {
+              list = [];
+              weekCheckinsByHabit.set(entry.habitId, list);
+            }
+            list.push(entry);
+          }
+          break;
+        }
+      }
+    }
+
     return habits
       .filter((habit) => {
         if (habit.archivedAt !== null || habit.startDay > dayIndex) {
           return false;
         }
-        const flex = TodayBoard.getFlexibleWeekStatus(habit, checkins, dayIndex);
+        const flex = TodayBoard.getFlexibleWeekStatus(
+          habit,
+          weekCheckinsByHabit?.get(habit.id) ?? [],
+          dayIndex
+        );
         if (flex !== null) {
           return flex.isDoneOnDay || (flex.isEligibleDay && flex.doneInWeek < flex.effectiveTarget);
         }
         const sched = HabitSchedule.getAtDay(habit, dayIndex);
         return CivilCalendar.isScheduled(sched.weekdays, dayIndex);
       })
-      .sort((a, b) => a.id - b.id);
+      .sort(compareByCreatedAtAndId);
   }
 
   public static getTodayAndOverdueTasks(tasks: Task[], todayDay: number): TodayTasksPartition {
@@ -178,8 +211,8 @@ export class TodayBoard {
       }
     }
 
-    overdue.sort((a, b) => (a.dueDay ?? 0) - (b.dueDay ?? 0) || a.id - b.id);
-    dueToday.sort((a, b) => a.id - b.id);
+    overdue.sort((a, b) => (a.dueDay ?? 0) - (b.dueDay ?? 0) || compareByCreatedAtAndId(a, b));
+    dueToday.sort(compareByCreatedAtAndId);
 
     return { overdue, dueToday };
   }
@@ -190,7 +223,7 @@ export class TodayBoard {
         (task) =>
           task.deletedAt === null && TodayBoard.getStatus(task) === 'open' && task.dueDay === null
       )
-      .sort((a, b) => a.id - b.id);
+      .sort(compareByCreatedAtAndId);
   }
 
   public static suggestNextOccurrenceDueDay(task: Task, todayDay: number): number | null {
@@ -239,10 +272,10 @@ export class TodayBoard {
       .sort((a, b) => {
         if (sort === 'title') {
           const cmp = a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
-          return cmp !== 0 ? cmp : a.id - b.id;
+          return cmp !== 0 ? cmp : compareByCreatedAtAndId(a, b);
         }
         if (sort === 'newest') {
-          return b.createdAt - a.createdAt || b.id - a.id;
+          return b.createdAt - a.createdAt || compareEntityStrings(b.id, a.id);
         }
         if (sort === 'due_asc') {
           if (a.dueDay === null && b.dueDay !== null) return 1;
@@ -250,7 +283,7 @@ export class TodayBoard {
           if (a.dueDay !== null && b.dueDay !== null && a.dueDay !== b.dueDay) {
             return a.dueDay - b.dueDay;
           }
-          return a.id - b.id;
+          return compareByCreatedAtAndId(a, b);
         }
         if (sort === 'due_desc') {
           if (a.dueDay === null && b.dueDay !== null) return 1;
@@ -258,7 +291,7 @@ export class TodayBoard {
           if (a.dueDay !== null && b.dueDay !== null && a.dueDay !== b.dueDay) {
             return b.dueDay - a.dueDay;
           }
-          return a.id - b.id;
+          return compareByCreatedAtAndId(a, b);
         }
 
         if (filter === 'completed') {
@@ -267,14 +300,14 @@ export class TodayBoard {
           return b.updatedAt - a.updatedAt;
         }
         if (filter === 'not_done' || filter === 'archived') {
-          return b.updatedAt - a.updatedAt || b.id - a.id;
+          return b.updatedAt - a.updatedAt || compareEntityStrings(b.id, a.id);
         }
         if (a.dueDay === null && b.dueDay !== null) return 1;
         if (a.dueDay !== null && b.dueDay === null) return -1;
         if (a.dueDay !== null && b.dueDay !== null && a.dueDay !== b.dueDay) {
           return a.dueDay - b.dueDay;
         }
-        return a.id - b.id;
+        return compareByCreatedAtAndId(a, b);
       });
   }
 
@@ -341,10 +374,10 @@ export class TodayBoard {
       .sort((a, b) => {
         if (sort === 'title') {
           const cmp = a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
-          return cmp !== 0 ? cmp : a.id - b.id;
+          return cmp !== 0 ? cmp : compareByCreatedAtAndId(a, b);
         }
         if (sort === 'newest') {
-          return b.createdAt - a.createdAt || b.id - a.id;
+          return b.createdAt - a.createdAt || compareEntityStrings(b.id, a.id);
         }
         if (sort === 'due_asc') {
           if (a.dueDay === null && b.dueDay !== null) return 1;
@@ -352,7 +385,7 @@ export class TodayBoard {
           if (a.dueDay !== null && b.dueDay !== null && a.dueDay !== b.dueDay) {
             return a.dueDay - b.dueDay;
           }
-          return a.id - b.id;
+          return compareByCreatedAtAndId(a, b);
         }
         if (sort === 'due_desc') {
           if (a.dueDay === null && b.dueDay !== null) return 1;
@@ -360,7 +393,7 @@ export class TodayBoard {
           if (a.dueDay !== null && b.dueDay !== null && a.dueDay !== b.dueDay) {
             return b.dueDay - a.dueDay;
           }
-          return a.id - b.id;
+          return compareByCreatedAtAndId(a, b);
         }
 
         // Default ordering across arbitrary status combinations:
@@ -379,14 +412,14 @@ export class TodayBoard {
           if (a.dueDay !== null && b.dueDay !== null && a.dueDay !== b.dueDay) {
             return a.dueDay - b.dueDay;
           }
-          return a.id - b.id;
+          return compareByCreatedAtAndId(a, b);
         }
         if (sa === 'done') {
           const dayDiff = (b.completedDay ?? 0) - (a.completedDay ?? 0);
           if (dayDiff !== 0) return dayDiff;
-          return b.updatedAt - a.updatedAt || b.id - a.id;
+          return b.updatedAt - a.updatedAt || compareEntityStrings(b.id, a.id);
         }
-        return b.updatedAt - a.updatedAt || b.id - a.id;
+        return b.updatedAt - a.updatedAt || compareEntityStrings(b.id, a.id);
       });
   }
 }

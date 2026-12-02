@@ -1,5 +1,5 @@
 import { JSX, Show } from 'solid-js';
-import { SyncPreparationResult } from '../../sync/drive-sync-service';
+import { SyncPreparationResult } from '../../types/sync';
 import { Helpers } from '../../utils/helpers';
 import { CloudSyncIcon } from '../Icons';
 import { ModalShell } from './ModalShell';

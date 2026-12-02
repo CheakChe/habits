@@ -1,29 +1,35 @@
 import {
   DomainSnapshot,
   Habit,
+  HabitBadge,
   HabitCheckin,
+  HabitIconId,
   HabitNote,
   HabitScheduleVersion,
   ReminderSlot,
   Task,
   TaskStatus,
+  TrackerSettings,
+  compareByCreatedAtAndId,
+  compareByHabitIdAndDay,
+  hasMeaningfulTrackerSettings,
   normalizeCheckinValue,
   normalizeDailyTarget,
+  normalizeHabitAppearance,
   normalizeHabitUnit,
   normalizeReminderSlotIds,
   normalizeReminderSlotLabel,
   normalizeReminderSlotTime,
+  normalizeTrackerSettings,
   normalizeWeeklyTarget,
 } from '../types/domain';
-import { CivilCalendar } from '../utils/civil-calendar';
 import { HabitSchedule } from '../utils/habit-schedule';
-import { IdTable } from './id-table';
 import { SnapshotBytes } from './snapshot-bytes';
 import { SnapshotReader } from './snapshot-reader';
 import { StringTable } from './string-table';
 
 const MAGIC = [0x48, 0x42, 0x54, 0x31] as const; // "HBT1"
-const FORMAT_VERSION = 10;
+const FORMAT_VERSION = 13;
 
 function encodeScaledTarget(value: number | null | undefined): number {
   const clean = normalizeDailyTarget(value);
@@ -77,13 +83,10 @@ function decodeTaskStatus(byte: number): TaskStatus {
 export class SnapshotCodec {
   public static pack(snapshot: DomainSnapshot): Uint8Array {
     const stringTable = new StringTable();
-    const idTable = new IdTable();
 
-    const sortedHabits = [...snapshot.habits].sort((a, b) => a.id - b.id);
-    const sortedNotes = [...snapshot.notes].sort(
-      (a, b) => a.habitId - b.habitId || a.dayIndex - b.dayIndex
-    );
-    const sortedTasks = [...snapshot.tasks].sort((a, b) => a.id - b.id);
+    const sortedHabits = [...snapshot.habits].sort(compareByCreatedAtAndId);
+    const sortedNotes = [...snapshot.notes].sort(compareByHabitIdAndDay);
+    const sortedTasks = [...snapshot.tasks].sort(compareByCreatedAtAndId);
     const sortedSlots = [...(snapshot.reminderSlots ?? [])]
       .map((s) => ({
         ...s,
@@ -95,10 +98,18 @@ export class SnapshotCodec {
       .filter((s) => s.id.length > 0)
       .sort((a, b) => a.id.localeCompare(b.id));
 
+    const habitAppearances = new Map<string, { color: string; badge?: HabitBadge }>();
     for (const habit of sortedHabits) {
-      idTable.intern(habit.id);
+      const appearance = normalizeHabitAppearance(habit.color, habit.badge);
+      habitAppearances.set(habit.id, appearance);
+      stringTable.intern(habit.id);
       stringTable.intern(habit.name);
-      stringTable.intern(habit.color);
+      stringTable.intern(appearance.color);
+      if (appearance.badge?.kind === 'icon') {
+        stringTable.intern(appearance.badge.id);
+      } else if (appearance.badge?.kind === 'emoji') {
+        stringTable.intern(appearance.badge.value);
+      }
       if (HabitSchedule.hasAnyDailyTarget(habit)) {
         stringTable.intern(normalizeHabitUnit(habit.unit) ?? '');
       }
@@ -106,15 +117,12 @@ export class SnapshotCodec {
         stringTable.intern(slotId);
       }
     }
-    for (const checkin of snapshot.checkins) {
-      idTable.intern(checkin.habitId);
-    }
     for (const note of sortedNotes) {
-      idTable.intern(note.habitId);
+      stringTable.intern(note.habitId);
       stringTable.intern(note.text);
     }
     for (const task of sortedTasks) {
-      idTable.intern(task.id);
+      stringTable.intern(task.id);
       stringTable.intern(task.title);
       stringTable.intern(task.note);
       for (const slotId of normalizeReminderSlotIds(task.reminderSlotIds)) {
@@ -127,7 +135,22 @@ export class SnapshotCodec {
       stringTable.intern(slot.time);
     }
 
-    const checkinsByHabit = new Map<number, HabitCheckin[]>();
+    const hasSettings = hasMeaningfulTrackerSettings(snapshot.settings);
+    const normalizedSettings = hasSettings ? normalizeTrackerSettings(snapshot.settings) : null;
+    if (normalizedSettings) {
+      stringTable.intern(normalizedSettings.timeZone);
+      if (normalizedSettings.taskReminderSlotId !== null) {
+        stringTable.intern(normalizedSettings.taskReminderSlotId);
+      }
+      if (normalizedSettings.calendarId !== null) {
+        stringTable.intern(normalizedSettings.calendarId);
+      }
+      if (normalizedSettings.calendarTimeZone !== null) {
+        stringTable.intern(normalizedSettings.calendarTimeZone);
+      }
+    }
+
+    const checkinsByHabit = new Map<string, HabitCheckin[]>();
     for (const checkin of snapshot.checkins) {
       const list = checkinsByHabit.get(checkin.habitId) ?? [];
       list.push(checkin);
@@ -141,14 +164,25 @@ export class SnapshotCodec {
     body.writeUint8(FORMAT_VERSION);
 
     stringTable.writeTo(body);
-    idTable.writeTo(body);
 
     // Habits + bitmasked check-ins per habit
     body.writeVarUint(sortedHabits.length);
     for (const habit of sortedHabits) {
-      body.writeVarUint(idTable.intern(habit.id));
+      const appearance = habitAppearances.get(habit.id)!;
+      body.writeVarUint(stringTable.intern(habit.id));
       body.writeVarUint(stringTable.intern(habit.name));
-      body.writeVarUint(stringTable.intern(habit.color));
+      body.writeVarUint(stringTable.intern(appearance.color));
+      if (!appearance.badge) {
+        body.writeUint8(0);
+      } else if (appearance.badge.kind === 'icon') {
+        body.writeUint8(1);
+        body.writeVarUint(stringTable.intern(appearance.badge.id));
+      } else if (appearance.badge.kind === 'emoji') {
+        body.writeUint8(2);
+        body.writeVarUint(stringTable.intern(appearance.badge.value));
+      } else {
+        body.writeUint8(0);
+      }
       body.writeUint8(habit.weekdays & 0x7f);
       body.writeUint8(normalizeWeeklyTarget(habit.weeklyTarget) ?? 0);
       body.writeVarInt(habit.startDay);
@@ -247,7 +281,7 @@ export class SnapshotCodec {
     // Habit day notes
     body.writeVarUint(sortedNotes.length);
     for (const note of sortedNotes) {
-      body.writeVarUint(idTable.intern(note.habitId));
+      body.writeVarUint(stringTable.intern(note.habitId));
       body.writeVarInt(note.dayIndex);
       body.writeVarUint(stringTable.intern(note.text));
       body.writeFloat64(note.updatedAt);
@@ -256,7 +290,7 @@ export class SnapshotCodec {
     // Tasks
     body.writeVarUint(sortedTasks.length);
     for (const task of sortedTasks) {
-      body.writeVarUint(idTable.intern(task.id));
+      body.writeVarUint(stringTable.intern(task.id));
       body.writeVarUint(stringTable.intern(task.title));
       body.writeVarUint(stringTable.intern(task.note));
       if (task.dueDay !== null) {
@@ -305,6 +339,32 @@ export class SnapshotCodec {
       body.writeFloat64(slot.updatedAt);
     }
 
+    // Portable settings (v11+)
+    if (normalizedSettings) {
+      body.writeUint8(1);
+      body.writeVarUint(stringTable.intern(normalizedSettings.timeZone));
+      body.writeFloat64(normalizedSettings.timeZoneUpdatedAt);
+      const flags =
+        (normalizedSettings.calendarEnabled ? 1 : 0) |
+        (normalizedSettings.taskReminderSlotId !== null ? 2 : 0) |
+        (normalizedSettings.calendarId !== null ? 4 : 0) |
+        (normalizedSettings.calendarTimeZone !== null ? 8 : 0);
+      body.writeUint8(flags);
+      if (normalizedSettings.taskReminderSlotId !== null) {
+        body.writeVarUint(stringTable.intern(normalizedSettings.taskReminderSlotId));
+      }
+      body.writeUint8(normalizedSettings.horizonDays);
+      if (normalizedSettings.calendarId !== null) {
+        body.writeVarUint(stringTable.intern(normalizedSettings.calendarId));
+      }
+      if (normalizedSettings.calendarTimeZone !== null) {
+        body.writeVarUint(stringTable.intern(normalizedSettings.calendarTimeZone));
+      }
+      body.writeFloat64(normalizedSettings.remindersUpdatedAt);
+    } else {
+      body.writeUint8(0);
+    }
+
     const payload = body.toUint8Array();
     const checksum = SnapshotBytes.computeChecksum(payload);
     const out = new SnapshotBytes(payload.byteLength + 4);
@@ -334,12 +394,11 @@ export class SnapshotCodec {
       }
     }
     const version = reader.readUint8();
-    if (version < 1 || version > FORMAT_VERSION) {
+    if (version !== FORMAT_VERSION) {
       throw new Error(`Unsupported snapshot version: ${version}`);
     }
 
     const stringTable = StringTable.readFrom(reader);
-    const idTable = IdTable.readFrom(reader);
 
     const habitCount = reader.readVarUint();
     if (habitCount > 50_000) {
@@ -350,21 +409,32 @@ export class SnapshotCodec {
     const checkins: HabitCheckin[] = [];
 
     for (let i = 0; i < habitCount; i++) {
-      const id = idTable.get(reader.readVarUint());
+      const id = stringTable.get(reader.readVarUint());
       const name = stringTable.get(reader.readVarUint());
-      const color = stringTable.get(reader.readVarUint());
+      const rawColor = stringTable.get(reader.readVarUint());
+      const badgeKind = reader.readUint8();
+      let rawBadge: HabitBadge | undefined;
+      if (badgeKind === 0) {
+        rawBadge = undefined;
+      } else if (badgeKind === 1) {
+        rawBadge = { kind: 'icon', id: stringTable.get(reader.readVarUint()) as HabitIconId };
+      } else if (badgeKind === 2) {
+        rawBadge = { kind: 'emoji', value: stringTable.get(reader.readVarUint()) };
+      } else {
+        throw new Error(`Invalid habit badge kind in snapshot: ${badgeKind}`);
+      }
+      const appearance = normalizeHabitAppearance(rawColor, rawBadge);
+
       const weekdays = reader.readUint8();
       if (weekdays > 0x7f) {
         throw new Error(`Invalid weekdays mask: ${weekdays}`);
       }
-      let weeklyTarget: number | null = null;
-      if (version >= 6) {
-        const wtByte = reader.readUint8();
-        if (wtByte > 7) {
-          throw new Error(`Invalid weeklyTarget byte in snapshot: ${wtByte}`);
-        }
-        weeklyTarget = wtByte === 0 ? null : wtByte;
+      const wtByte = reader.readUint8();
+      if (wtByte > 7) {
+        throw new Error(`Invalid weeklyTarget byte in snapshot: ${wtByte}`);
       }
+      const weeklyTarget = wtByte === 0 ? null : wtByte;
+
       const startDay = reader.readVarInt();
       const hasArchivedAt = reader.readUint8();
       if (hasArchivedAt !== 0 && hasArchivedAt !== 1) {
@@ -376,48 +446,41 @@ export class SnapshotCodec {
 
       let scheduleHistory: HabitScheduleVersion[] | undefined;
       const rawHistory: HabitScheduleVersion[] = [];
-      if (version >= 7) {
-        const historyCount = reader.readVarUint();
-        if (historyCount > 10_000) {
-          throw new Error(`Unreasonable scheduleHistory count: ${historyCount}`);
+      const historyCount = reader.readVarUint();
+      if (historyCount > 10_000) {
+        throw new Error(`Unreasonable scheduleHistory count: ${historyCount}`);
+      }
+      for (let s = 0; s < historyCount; s++) {
+        const fromDay = startDay + reader.readVarInt();
+        const sWeekdays = reader.readUint8();
+        if (sWeekdays > 0x7f) {
+          throw new Error(`Invalid scheduleHistory weekdays mask: ${sWeekdays}`);
         }
-        if (historyCount > 0) {
-          for (let s = 0; s < historyCount; s++) {
-            const fromDay = startDay + reader.readVarInt();
-            const sWeekdays = reader.readUint8();
-            if (sWeekdays > 0x7f) {
-              throw new Error(`Invalid scheduleHistory weekdays mask: ${sWeekdays}`);
-            }
-            const sWtByte = reader.readUint8();
-            if (sWtByte > 7) {
-              throw new Error(`Invalid scheduleHistory weeklyTarget byte: ${sWtByte}`);
-            }
-            const sWeeklyTarget = sWtByte === 0 ? null : sWtByte;
-            const sDailyTarget = version >= 8 ? decodeScaledTarget(reader.readVarUint()) : null;
-            const entry: HabitScheduleVersion = {
-              fromDay,
-              weekdays: HabitSchedule.normalizeWeekdays(sWeekdays, sWeeklyTarget),
-              weeklyTarget: sWeeklyTarget,
-            };
-            if (sDailyTarget !== null) {
-              entry.dailyTarget = sDailyTarget;
-            }
-            rawHistory.push(entry);
-          }
+        const sWtByte = reader.readUint8();
+        if (sWtByte > 7) {
+          throw new Error(`Invalid scheduleHistory weeklyTarget byte: ${sWtByte}`);
         }
+        const sWeeklyTarget = sWtByte === 0 ? null : sWtByte;
+        const sDailyTarget = decodeScaledTarget(reader.readVarUint());
+        const entry: HabitScheduleVersion = {
+          fromDay,
+          weekdays: HabitSchedule.normalizeWeekdays(sWeekdays, sWeeklyTarget),
+          weeklyTarget: sWeeklyTarget,
+        };
+        if (sDailyTarget !== null) {
+          entry.dailyTarget = sDailyTarget;
+        }
+        rawHistory.push(entry);
       }
 
-      let dailyTarget: number | null = null;
-      let unit: string | null = null;
-      if (version >= 8) {
-        dailyTarget = decodeScaledTarget(reader.readVarUint());
-        const hasMeasuredInHistory = rawHistory.some(
-          (entry) => normalizeDailyTarget(entry.dailyTarget) !== null
-        );
-        if (dailyTarget !== null || hasMeasuredInHistory) {
-          unit = normalizeHabitUnit(stringTable.get(reader.readVarUint()));
-        }
-      }
+      const dailyTarget = decodeScaledTarget(reader.readVarUint());
+      const hasMeasuredInHistory = rawHistory.some(
+        (entry) => normalizeDailyTarget(entry.dailyTarget) !== null
+      );
+      const unit =
+        dailyTarget !== null || hasMeasuredInHistory
+          ? normalizeHabitUnit(stringTable.get(reader.readVarUint()))
+          : null;
 
       if (rawHistory.length > 0) {
         const normalized = HabitSchedule.normalizeHistory(
@@ -432,23 +495,20 @@ export class SnapshotCodec {
         }
       }
 
-      let reminderSlotIds: string[] = [];
-      if (version >= 9) {
-        const slotRefCount = reader.readVarUint();
-        if (slotRefCount > 1_000) {
-          throw new Error(`Unreasonable habit reminderSlotIds count: ${slotRefCount}`);
-        }
-        const rawSlotIds: string[] = [];
-        for (let s = 0; s < slotRefCount; s++) {
-          rawSlotIds.push(stringTable.get(reader.readVarUint()));
-        }
-        reminderSlotIds = normalizeReminderSlotIds(rawSlotIds);
+      const slotRefCount = reader.readVarUint();
+      if (slotRefCount > 1_000) {
+        throw new Error(`Unreasonable habit reminderSlotIds count: ${slotRefCount}`);
       }
+      const rawHabitSlotIds: string[] = [];
+      for (let s = 0; s < slotRefCount; s++) {
+        rawHabitSlotIds.push(stringTable.get(reader.readVarUint()));
+      }
+      const reminderSlotIds = normalizeReminderSlotIds(rawHabitSlotIds);
 
       const unpackedHabit: Habit = {
         id,
         name,
-        color,
+        color: appearance.color,
         weekdays,
         weeklyTarget,
         startDay,
@@ -456,6 +516,9 @@ export class SnapshotCodec {
         createdAt,
         updatedAt,
       };
+      if (appearance.badge) {
+        unpackedHabit.badge = appearance.badge;
+      }
       if (dailyTarget !== null) {
         unpackedHabit.dailyTarget = dailyTarget;
       }
@@ -497,17 +560,15 @@ export class SnapshotCodec {
           });
         }
 
-        if (version >= 8) {
-          const valueMode = reader.readUint8();
-          if (valueMode !== 0 && valueMode !== 1) {
-            throw new Error(`Invalid check-in value mode in snapshot: ${valueMode}`);
-          }
-          if (valueMode === 1) {
-            for (let c = 0; c < checkinCount; c++) {
-              const val = decodeScaledValue(reader.readVarUint());
-              if (val !== undefined) {
-                habitCheckins[c].value = val;
-              }
+        const valueMode = reader.readUint8();
+        if (valueMode !== 0 && valueMode !== 1) {
+          throw new Error(`Invalid check-in value mode in snapshot: ${valueMode}`);
+        }
+        if (valueMode === 1) {
+          for (let c = 0; c < checkinCount; c++) {
+            const val = decodeScaledValue(reader.readVarUint());
+            if (val !== undefined) {
+              habitCheckins[c].value = val;
             }
           }
         }
@@ -524,7 +585,7 @@ export class SnapshotCodec {
     }
     const notes: HabitNote[] = [];
     for (let i = 0; i < noteCount; i++) {
-      const habitId = idTable.get(reader.readVarUint());
+      const habitId = stringTable.get(reader.readVarUint());
       const dayIndex = reader.readVarInt();
       const text = stringTable.get(reader.readVarUint());
       const updatedAt = reader.readFloat64();
@@ -537,7 +598,7 @@ export class SnapshotCodec {
     }
     const tasks: Task[] = [];
     for (let i = 0; i < taskCount; i++) {
-      const id = idTable.get(reader.readVarUint());
+      const id = stringTable.get(reader.readVarUint());
       const title = stringTable.get(reader.readVarUint());
       const note = stringTable.get(reader.readVarUint());
       const hasDueDay = reader.readUint8();
@@ -549,56 +610,37 @@ export class SnapshotCodec {
       if (doneByte !== 0 && doneByte !== 1) {
         throw new Error('Invalid task done flag in snapshot');
       }
-      let deletedAt: number | null = null;
-      if (version >= 2) {
-        const hasDeletedAt = reader.readUint8();
-        if (hasDeletedAt !== 0 && hasDeletedAt !== 1) {
-          throw new Error('Invalid task deletedAt flag in snapshot');
-        }
-        deletedAt = hasDeletedAt === 1 ? reader.readFloat64() : null;
+      const hasDeletedAt = reader.readUint8();
+      if (hasDeletedAt !== 0 && hasDeletedAt !== 1) {
+        throw new Error('Invalid task deletedAt flag in snapshot');
       }
-      let hasExplicitCompletedDay = false;
-      let explicitCompletedDay: number | null = null;
-      if (version >= 3) {
-        hasExplicitCompletedDay = true;
-        const hasCompleted = reader.readUint8();
-        if (hasCompleted !== 0 && hasCompleted !== 1) {
-          throw new Error('Invalid task completedDay flag in snapshot');
-        }
-        explicitCompletedDay = hasCompleted === 1 ? reader.readVarInt() : null;
+      const deletedAt = hasDeletedAt === 1 ? reader.readFloat64() : null;
+      const hasCompleted = reader.readUint8();
+      if (hasCompleted !== 0 && hasCompleted !== 1) {
+        throw new Error('Invalid task completedDay flag in snapshot');
       }
-      let repeatable = false;
-      if (version >= 4) {
-        const repByte = reader.readUint8();
-        if (repByte !== 0 && repByte !== 1) {
-          throw new Error('Invalid task repeatable flag in snapshot');
-        }
-        repeatable = repByte === 1;
+      const explicitCompletedDay = hasCompleted === 1 ? reader.readVarInt() : null;
+      const repByte = reader.readUint8();
+      if (repByte !== 0 && repByte !== 1) {
+        throw new Error('Invalid task repeatable flag in snapshot');
       }
-      let status: TaskStatus = doneByte === 1 ? 'done' : 'open';
-      if (version >= 5) {
-        status = decodeTaskStatus(reader.readUint8());
-      }
+      const repeatable = repByte === 1;
+      const status = decodeTaskStatus(reader.readUint8());
       const createdAt = reader.readFloat64();
       const updatedAt = reader.readFloat64();
-      let taskReminderSlotIds: string[] = [];
-      if (version >= 10) {
-        const slotRefCount = reader.readVarUint();
-        if (slotRefCount > 1_000) {
-          throw new Error(`Unreasonable task reminderSlotIds count: ${slotRefCount}`);
-        }
-        const rawSlotIds: string[] = [];
-        for (let s = 0; s < slotRefCount; s++) {
-          rawSlotIds.push(stringTable.get(reader.readVarUint()));
-        }
-        taskReminderSlotIds = normalizeReminderSlotIds(rawSlotIds);
+
+      const slotRefCount = reader.readVarUint();
+      if (slotRefCount > 1_000) {
+        throw new Error(`Unreasonable task reminderSlotIds count: ${slotRefCount}`);
       }
+      const rawTaskSlotIds: string[] = [];
+      for (let s = 0; s < slotRefCount; s++) {
+        rawTaskSlotIds.push(stringTable.get(reader.readVarUint()));
+      }
+      const taskReminderSlotIds = normalizeReminderSlotIds(rawTaskSlotIds);
+
       const done = status === 'done';
-      const completedDay = !done
-        ? null
-        : hasExplicitCompletedDay
-          ? explicitCompletedDay
-          : CivilCalendar.fromTimestamp(updatedAt);
+      const completedDay = done ? explicitCompletedDay : null;
       const unpackedTask: Task = {
         id,
         title,
@@ -619,39 +661,83 @@ export class SnapshotCodec {
     }
 
     const reminderSlots: ReminderSlot[] = [];
-    if (version >= 9) {
-      const slotCount = reader.readVarUint();
-      if (slotCount > 10_000) {
-        throw new Error(`Unreasonable reminder slot count: ${slotCount}`);
+    const slotCount = reader.readVarUint();
+    if (slotCount > 10_000) {
+      throw new Error(`Unreasonable reminder slot count: ${slotCount}`);
+    }
+    for (let i = 0; i < slotCount; i++) {
+      const id = stringTable.get(reader.readVarUint()).trim();
+      const label = normalizeReminderSlotLabel(stringTable.get(reader.readVarUint()));
+      const time = normalizeReminderSlotTime(stringTable.get(reader.readVarUint()));
+      const hasDeletedAt = reader.readUint8();
+      if (hasDeletedAt !== 0 && hasDeletedAt !== 1) {
+        throw new Error('Invalid reminder slot deletedAt flag in snapshot');
       }
-      for (let i = 0; i < slotCount; i++) {
-        const id = stringTable.get(reader.readVarUint()).trim();
-        const label = normalizeReminderSlotLabel(stringTable.get(reader.readVarUint()));
-        const time = normalizeReminderSlotTime(stringTable.get(reader.readVarUint()));
-        const hasDeletedAt = reader.readUint8();
-        if (hasDeletedAt !== 0 && hasDeletedAt !== 1) {
-          throw new Error('Invalid reminder slot deletedAt flag in snapshot');
-        }
-        const deletedAt = hasDeletedAt === 1 ? reader.readFloat64() : null;
-        const createdAt = reader.readFloat64();
-        const updatedAt = reader.readFloat64();
-        if (id.length > 0) {
-          reminderSlots.push({
-            id,
-            label,
-            time,
-            deletedAt,
-            createdAt,
-            updatedAt,
-          });
-        }
+      const deletedAt = hasDeletedAt === 1 ? reader.readFloat64() : null;
+      const createdAt = reader.readFloat64();
+      const updatedAt = reader.readFloat64();
+      if (id.length > 0) {
+        reminderSlots.push({
+          id,
+          label,
+          time,
+          deletedAt,
+          createdAt,
+          updatedAt,
+        });
       }
-      reminderSlots.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    }
+    reminderSlots.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+
+    let settings: TrackerSettings | undefined;
+    const hasSettings = reader.readUint8();
+    if (hasSettings !== 0 && hasSettings !== 1) {
+      throw new Error('Invalid settings presence flag in snapshot');
+    }
+    if (hasSettings === 1) {
+      const timeZone = stringTable.get(reader.readVarUint());
+      const timeZoneUpdatedAt = reader.readFloat64();
+      const flags = reader.readUint8();
+      if (flags > 0x0f) {
+        throw new Error(`Invalid settings flags byte in snapshot: ${flags}`);
+      }
+      const calendarEnabled = (flags & 1) !== 0;
+      const hasTaskSlotId = (flags & 2) !== 0;
+      const hasCalendarId = (flags & 4) !== 0;
+      const hasCalendarTimeZone = (flags & 8) !== 0;
+
+      const taskReminderSlotId = hasTaskSlotId ? stringTable.get(reader.readVarUint()) : null;
+      const horizonDays = reader.readUint8();
+      if (horizonDays < 1 || horizonDays > 7) {
+        throw new Error(`Invalid settings horizonDays byte in snapshot: ${horizonDays}`);
+      }
+      const calendarId = hasCalendarId ? stringTable.get(reader.readVarUint()) : null;
+      const calendarTimeZone = hasCalendarTimeZone ? stringTable.get(reader.readVarUint()) : null;
+      const remindersUpdatedAt = reader.readFloat64();
+
+      const normalized = normalizeTrackerSettings({
+        timeZone,
+        timeZoneUpdatedAt,
+        taskReminderSlotId,
+        horizonDays,
+        calendarEnabled,
+        calendarId,
+        calendarTimeZone,
+        remindersUpdatedAt,
+      });
+      if (hasMeaningfulTrackerSettings(normalized)) {
+        settings = normalized;
+      }
     }
 
     if (reader.remaining !== 0) {
       throw new Error(`Trailing unread bytes in snapshot: ${reader.remaining}`);
     }
+
+    habits.sort(compareByCreatedAtAndId);
+    checkins.sort(compareByHabitIdAndDay);
+    notes.sort(compareByHabitIdAndDay);
+    tasks.sort(compareByCreatedAtAndId);
 
     return {
       habits,
@@ -659,6 +745,7 @@ export class SnapshotCodec {
       notes,
       tasks,
       ...(reminderSlots.length > 0 ? { reminderSlots } : {}),
+      ...(settings ? { settings } : {}),
     };
   }
 }

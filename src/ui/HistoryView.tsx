@@ -25,7 +25,7 @@ import {
   createAdvancedReportSelector,
   createHistoryChartsSelector,
   createHistorySummarySelector,
-} from './history/history-selectors';
+} from '../store/history-selectors';
 import { HistoryAdvancedPanel } from './history/HistoryAdvancedPanel';
 import { HistoryCalendarPanel } from './history/HistoryCalendarPanel';
 import { HistoryChartsPanel } from './history/HistoryChartsPanel';
@@ -37,8 +37,8 @@ interface HistoryViewProps {
   timeZone: string;
   subTab: HistorySubTab;
   onSelectSubTab: (tab: HistorySubTab) => void;
-  habitFilter: 'all' | number[];
-  onChangeHabitFilter: (filter: 'all' | number[]) => void;
+  habitFilter: 'all' | string[];
+  onChangeHabitFilter: (filter: 'all' | string[]) => void;
   rangePreset: DateRangePresetId;
   customStartDay: number;
   customEndDay: number;
@@ -52,10 +52,10 @@ interface HistoryViewProps {
   analyticsSummary?: HistorySummaryReport | null;
   chartsReport?: HistoryChartsReport | null;
   advancedReport?: AdvancedAnalyticsReport | null;
-  onToggleCheckin: (habitId: number, dayIndex: number, nextDone: boolean) => Promise<void>;
-  onSetCheckinValue: (habitId: number, dayIndex: number, value: number) => Promise<void>;
-  onIncrementCheckinValue: (habitId: number, dayIndex: number, delta: number) => Promise<void>;
-  onSaveNote: (habitId: number, dayIndex: number, text: string) => Promise<void>;
+  onToggleCheckin: (habitId: string, dayIndex: number, nextDone: boolean) => Promise<void>;
+  onSetCheckinValue: (habitId: string, dayIndex: number, value: number) => Promise<void>;
+  onIncrementCheckinValue: (habitId: string, dayIndex: number, delta: number) => Promise<void>;
+  onSaveNote: (habitId: string, dayIndex: number, text: string) => Promise<void>;
 }
 
 export function HistoryView(props: HistoryViewProps): JSX.Element {
@@ -278,14 +278,15 @@ export function HistoryView(props: HistoryViewProps): JSX.Element {
         {/* Context Filters Row */}
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-3">
-            <MultiSelect<number>
+            <MultiSelect<string>
               ariaLabel="Filter by habits"
               value={props.habitFilter}
-              options={props.snapshot.habits.map((h): SelectOption<number> => ({
+              options={props.snapshot.habits.map((h): SelectOption<string> => ({
                 value: h.id,
                 label: h.name,
                 hint: h.archivedAt !== null ? 'Archived' : undefined,
                 dotColor: h.color,
+                dotBadge: h.badge,
               }))}
               allLabel={`All Habits (${props.snapshot.habits.length})`}
               emptyLabel="No habits selected"

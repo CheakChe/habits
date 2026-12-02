@@ -28,7 +28,7 @@ test('StreakCalculator skips unscheduled days and handles zero scheduled days', 
   const nextMon = startMon + 7;
 
   const habit: Habit = {
-    id: 1,
+    id: 'h-1',
     name: 'Strength',
     color: '#3B82F6',
     weekdays: 0b0000101,
@@ -40,9 +40,9 @@ test('StreakCalculator skips unscheduled days and handles zero scheduled days', 
   };
 
   const checkins: HabitCheckin[] = [
-    { habitId: 1, dayIndex: startMon, done: true, updatedAt: 1001 },
-    { habitId: 1, dayIndex: wed, done: true, updatedAt: 1002 },
-    { habitId: 1, dayIndex: nextMon, done: true, updatedAt: 1003 },
+    { habitId: 'h-1', dayIndex: startMon, done: true, updatedAt: 1001 },
+    { habitId: 'h-1', dayIndex: wed, done: true, updatedAt: 1002 },
+    { habitId: 'h-1', dayIndex: nextMon, done: true, updatedAt: 1003 },
   ];
 
   const metrics = StreakCalculator.calculate(habit, checkins, startMon, nextMon, false);
@@ -68,7 +68,7 @@ test('SnapshotCodec round-trip preserves all domain fields including tombstones 
   const checkins: HabitCheckin[] = [];
   for (let i = 0; i < 30; i++) {
     checkins.push({
-      habitId: 1,
+      habitId: 'h-1',
       dayIndex: startDay + i,
       done: i % 3 !== 0,
       updatedAt: 1_760_000_000_000 + i * 1000,
@@ -78,7 +78,7 @@ test('SnapshotCodec round-trip preserves all domain fields including tombstones 
   const domain: DomainSnapshot = {
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Read 20 pages',
         color: '#22C55E',
         weekdays: 127,
@@ -89,7 +89,7 @@ test('SnapshotCodec round-trip preserves all domain fields including tombstones 
         updatedAt: 1_760_000_050_000,
       },
       {
-        id: 2,
+        id: 'h-2',
         name: 'Evening stretch',
         color: '#3B82F6',
         weekdays: 0b0101010,
@@ -103,7 +103,7 @@ test('SnapshotCodec round-trip preserves all domain fields including tombstones 
     checkins,
     notes: [
       {
-        habitId: 1,
+        habitId: 'h-1',
         dayIndex: startDay + 2,
         text: 'Finished chapter 4',
         updatedAt: 1_760_000_090_000,
@@ -111,7 +111,7 @@ test('SnapshotCodec round-trip preserves all domain fields including tombstones 
     ],
     tasks: [
       {
-        id: 1,
+        id: 't-1',
         title: 'Submit tax form',
         note: 'Include PDF receipt',
         dueDay: startDay + 10,
@@ -124,7 +124,7 @@ test('SnapshotCodec round-trip preserves all domain fields including tombstones 
         updatedAt: 1_760_000_200_000,
       },
       {
-        id: 2,
+        id: 't-2',
         title: 'Deleted errand',
         note: '',
         dueDay: null,
@@ -137,7 +137,7 @@ test('SnapshotCodec round-trip preserves all domain fields including tombstones 
         updatedAt: 1_760_000_300_000,
       },
       {
-        id: 3,
+        id: 't-3',
         title: 'Missed webinar',
         note: 'Event ended',
         dueDay: startDay + 4,
@@ -150,7 +150,7 @@ test('SnapshotCodec round-trip preserves all domain fields including tombstones 
         updatedAt: 1_760_000_250_000,
       },
       {
-        id: 4,
+        id: 't-4',
         title: 'Old goal no longer relevant',
         note: 'Decided not to pursue',
         dueDay: null,
@@ -178,15 +178,14 @@ test('SnapshotCodec round-trip preserves all domain fields including tombstones 
   assert.throws(() => SnapshotCodec.unpack(new Uint8Array([1, 2, 3])));
 });
 
-test('SnapshotMerger keeps newest updatedAt, propagates task tombstones, and resolves offline ID collisions', () => {
+test('SnapshotMerger keeps newest updatedAt, propagates task tombstones, and merges distinct offline UUIDs cleanly', () => {
   const day1 = 20770;
   const day2 = 20771;
 
-  // Same habit (createdAt 100) + colliding offline habit (id=2 on both devices, different createdAt!)
   const local: DomainSnapshot = {
     habits: [
       {
-        id: 1,
+        id: 'h-run',
         name: 'Run',
         color: '#3B82F6',
         weekdays: 127,
@@ -197,26 +196,28 @@ test('SnapshotMerger keeps newest updatedAt, propagates task tombstones, and res
         updatedAt: 200,
       },
       {
-        id: 2,
+        id: 'h-local-meditate',
         name: 'Local Meditate',
         color: '#A855F7',
         weekdays: 127,
         weeklyTarget: null,
         startDay: day1,
         archivedAt: null,
-        createdAt: 1500, // newer than remote habit id=2
+        createdAt: 1500,
         updatedAt: 1600,
       },
     ],
     checkins: [
-      { habitId: 1, dayIndex: day1, done: true, updatedAt: 500 },
-      { habitId: 1, dayIndex: day2, done: false, updatedAt: 300 },
-      { habitId: 2, dayIndex: day1, done: true, updatedAt: 1600 },
+      { habitId: 'h-run', dayIndex: day1, done: true, updatedAt: 500 },
+      { habitId: 'h-run', dayIndex: day2, done: false, updatedAt: 300 },
+      { habitId: 'h-local-meditate', dayIndex: day1, done: true, updatedAt: 1600 },
     ],
-    notes: [{ habitId: 2, dayIndex: day1, text: '10 mins breathing', updatedAt: 1600 }],
+    notes: [
+      { habitId: 'h-local-meditate', dayIndex: day1, text: '10 mins breathing', updatedAt: 1600 },
+    ],
     tasks: [
       {
-        id: 1,
+        id: 't-shared',
         title: 'Old local',
         note: '',
         dueDay: null,
@@ -229,7 +230,7 @@ test('SnapshotMerger keeps newest updatedAt, propagates task tombstones, and res
         updatedAt: 50,
       },
       {
-        id: 2,
+        id: 't-local-offline',
         title: 'Local offline task',
         note: '',
         dueDay: day1,
@@ -247,7 +248,7 @@ test('SnapshotMerger keeps newest updatedAt, propagates task tombstones, and res
   const remote: DomainSnapshot = {
     habits: [
       {
-        id: 1,
+        id: 'h-run',
         name: 'Morning Run',
         color: '#22C55E',
         weekdays: 127,
@@ -258,26 +259,26 @@ test('SnapshotMerger keeps newest updatedAt, propagates task tombstones, and res
         updatedAt: 400,
       },
       {
-        id: 2,
+        id: 'h-remote-hydrate',
         name: 'Remote Hydrate',
         color: '#14B8A6',
         weekdays: 127,
         weeklyTarget: null,
         startDay: day1,
         archivedAt: null,
-        createdAt: 1200, // earlier -> keeps id=2
+        createdAt: 1200,
         updatedAt: 1300,
       },
     ],
     checkins: [
-      { habitId: 1, dayIndex: day1, done: false, updatedAt: 100 },
-      { habitId: 1, dayIndex: day2 + 1, done: true, updatedAt: 600 },
-      { habitId: 2, dayIndex: day2, done: true, updatedAt: 1300 },
+      { habitId: 'h-run', dayIndex: day1, done: false, updatedAt: 100 },
+      { habitId: 'h-run', dayIndex: day2 + 1, done: true, updatedAt: 600 },
+      { habitId: 'h-remote-hydrate', dayIndex: day2, done: true, updatedAt: 1300 },
     ],
-    notes: [{ habitId: 1, dayIndex: day2 + 1, text: 'Felt great', updatedAt: 600 }],
+    notes: [{ habitId: 'h-run', dayIndex: day2 + 1, text: 'Felt great', updatedAt: 600 }],
     tasks: [
       {
-        id: 1,
+        id: 't-shared',
         title: 'Deleted on remote',
         note: 'Removed',
         dueDay: day2,
@@ -290,7 +291,7 @@ test('SnapshotMerger keeps newest updatedAt, propagates task tombstones, and res
         updatedAt: 900,
       },
       {
-        id: 2,
+        id: 't-remote-offline',
         title: 'Remote offline task',
         note: '',
         dueDay: day2,
@@ -307,25 +308,174 @@ test('SnapshotMerger keeps newest updatedAt, propagates task tombstones, and res
 
   const merged = SnapshotMerger.merge(local, remote);
 
-  // Habits: 1 merged, 2 kept for Remote Hydrate, 3 assigned to Local Meditate!
   assert.equal(merged.habits.length, 3);
-  assert.equal(merged.habits.find((h) => h.id === 1)?.name, 'Morning Run');
-  assert.equal(merged.habits.find((h) => h.id === 2)?.name, 'Remote Hydrate');
-  assert.equal(merged.habits.find((h) => h.id === 3)?.name, 'Local Meditate');
+  assert.equal(merged.habits.find((h) => h.id === 'h-run')?.name, 'Morning Run');
+  assert.equal(merged.habits.find((h) => h.id === 'h-remote-hydrate')?.name, 'Remote Hydrate');
+  assert.equal(merged.habits.find((h) => h.id === 'h-local-meditate')?.name, 'Local Meditate');
 
-  // Check-ins & notes for reassigned habit 2 -> 3 moved cleanly!
-  assert.equal(merged.checkins.find((c) => c.habitId === 3 && c.dayIndex === day1)?.done, true);
-  assert.equal(merged.checkins.find((c) => c.habitId === 2 && c.dayIndex === day2)?.done, true);
   assert.equal(
-    merged.notes.find((n) => n.habitId === 3 && n.dayIndex === day1)?.text,
+    merged.checkins.find((c) => c.habitId === 'h-local-meditate' && c.dayIndex === day1)?.done,
+    true
+  );
+  assert.equal(
+    merged.checkins.find((c) => c.habitId === 'h-remote-hydrate' && c.dayIndex === day2)?.done,
+    true
+  );
+  assert.equal(
+    merged.notes.find((n) => n.habitId === 'h-local-meditate' && n.dayIndex === day1)?.text,
     '10 mins breathing'
   );
 
-  // Task 1 tombstone propagated; task 2 collision preserved both tasks (id=2 and id=3)
   assert.equal(merged.tasks.length, 3);
-  assert.equal(merged.tasks.find((t) => t.id === 1)?.deletedAt, 900);
-  assert.equal(merged.tasks.find((t) => t.id === 2)?.title, 'Remote offline task');
-  assert.equal(merged.tasks.find((t) => t.id === 3)?.title, 'Local offline task');
+  assert.equal(merged.tasks.find((t) => t.id === 't-shared')?.deletedAt, 900);
+  assert.equal(merged.tasks.find((t) => t.id === 't-remote-offline')?.title, 'Remote offline task');
+  assert.equal(merged.tasks.find((t) => t.id === 't-local-offline')?.title, 'Local offline task');
+});
+
+test('SnapshotMerger eliminates A->B->A habit and task duplication across offline multi-device sync round-trips', () => {
+  const day1 = 20770;
+  const day2 = 20771;
+
+  // Step 1: Device A creates Run (newer createdAt=200) and Task A offline, and uploads first.
+  const deviceA: DomainSnapshot = {
+    habits: [
+      {
+        id: '11111111-1111-4111-8111-111111111111',
+        name: 'Run',
+        color: '#3B82F6',
+        weekdays: 127,
+        weeklyTarget: null,
+        startDay: day1,
+        archivedAt: null,
+        createdAt: 200,
+        updatedAt: 200,
+      },
+    ],
+    checkins: [
+      {
+        habitId: '11111111-1111-4111-8111-111111111111',
+        dayIndex: day1,
+        done: true,
+        updatedAt: 210,
+      },
+    ],
+    notes: [],
+    tasks: [
+      {
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        title: 'Task A',
+        note: '',
+        dueDay: day1,
+        done: false,
+        status: 'open',
+        completedDay: null,
+        repeatable: false,
+        deletedAt: null,
+        createdAt: 200,
+        updatedAt: 200,
+      },
+    ],
+  };
+  let cloud = SnapshotCodec.unpack(SnapshotCodec.pack(deviceA));
+
+  // Step 2: Device B offline creates Read (earlier createdAt=100) and Task B, then syncs with cloud.
+  const deviceB: DomainSnapshot = {
+    habits: [
+      {
+        id: '22222222-2222-4222-8222-222222222222',
+        name: 'Read',
+        color: '#22C55E',
+        weekdays: 127,
+        weeklyTarget: null,
+        startDay: day1,
+        archivedAt: null,
+        createdAt: 100,
+        updatedAt: 100,
+      },
+    ],
+    checkins: [
+      {
+        habitId: '22222222-2222-4222-8222-222222222222',
+        dayIndex: day1,
+        done: true,
+        updatedAt: 110,
+      },
+    ],
+    notes: [],
+    tasks: [
+      {
+        id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        title: 'Task B',
+        note: '',
+        dueDay: day1,
+        done: false,
+        status: 'open',
+        completedDay: null,
+        repeatable: false,
+        deletedAt: null,
+        createdAt: 100,
+        updatedAt: 100,
+      },
+    ],
+  };
+  const bMerged = SnapshotMerger.merge(deviceB, cloud);
+  assert.deepEqual(
+    bMerged.habits.map((h) => h.name),
+    ['Read', 'Run']
+  );
+  assert.deepEqual(
+    bMerged.tasks.map((t) => t.title),
+    ['Task B', 'Task A']
+  );
+  cloud = SnapshotCodec.unpack(SnapshotCodec.pack(bMerged));
+
+  // Step 3: Device A logs an offline check-in & note on Run before syncing back with cloud.
+  const deviceALater: DomainSnapshot = {
+    ...deviceA,
+    checkins: [
+      ...deviceA.checkins,
+      {
+        habitId: '11111111-1111-4111-8111-111111111111',
+        dayIndex: day2,
+        done: true,
+        updatedAt: 350,
+      },
+    ],
+    notes: [
+      {
+        habitId: '11111111-1111-4111-8111-111111111111',
+        dayIndex: day2,
+        text: 'Second run',
+        updatedAt: 350,
+      },
+    ],
+  };
+
+  const aMerged = SnapshotMerger.merge(deviceALater, cloud);
+  assert.equal(aMerged.habits.length, 2);
+  assert.deepEqual(
+    aMerged.habits.map((h) => [h.id, h.name]),
+    [
+      ['22222222-2222-4222-8222-222222222222', 'Read'],
+      ['11111111-1111-4111-8111-111111111111', 'Run'],
+    ]
+  );
+  assert.equal(aMerged.tasks.length, 2);
+  assert.deepEqual(
+    aMerged.tasks.map((t) => [t.id, t.title]),
+    [
+      ['bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'Task B'],
+      ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Task A'],
+    ]
+  );
+  assert.equal(
+    aMerged.checkins.filter((c) => c.habitId === '11111111-1111-4111-8111-111111111111').length,
+    2
+  );
+  assert.equal(aMerged.notes[0].text, 'Second run');
+
+  // Step 4: Repeated merge remains strictly idempotent
+  assert.deepEqual(SnapshotMerger.merge(aMerged, cloud), aMerged);
 });
 
 test('TaskAnalytics and TodayBoard ignore deleted tombstone tasks', () => {
@@ -333,7 +483,7 @@ test('TaskAnalytics and TodayBoard ignore deleted tombstone tasks', () => {
   const tsToday = new Date(2026, 10, 20, 12, 0, 0).getTime();
   const tasks: Task[] = [
     {
-      id: 1,
+      id: 't-1',
       title: 'A',
       note: '',
       dueDay: today,
@@ -346,7 +496,7 @@ test('TaskAnalytics and TodayBoard ignore deleted tombstone tasks', () => {
       updatedAt: tsToday,
     },
     {
-      id: 2,
+      id: 't-2',
       title: 'Deleted completed',
       note: '',
       dueDay: today,
@@ -359,7 +509,7 @@ test('TaskAnalytics and TodayBoard ignore deleted tombstone tasks', () => {
       updatedAt: tsToday,
     },
     {
-      id: 3,
+      id: 't-3',
       title: 'Deleted overdue',
       note: '',
       dueDay: today - 2,
@@ -385,7 +535,7 @@ test('SnapshotMerger.rebaseForRestore ensures restored historical records beat n
   const oldGoodRevision: DomainSnapshot = {
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Good Name',
         color: '#3B82F6',
         weekdays: 127,
@@ -396,11 +546,11 @@ test('SnapshotMerger.rebaseForRestore ensures restored historical records beat n
         updatedAt: 500,
       },
     ],
-    checkins: [{ habitId: 1, dayIndex: day1, done: true, updatedAt: 500 }],
-    notes: [{ habitId: 1, dayIndex: day1, text: 'Keep me', updatedAt: 500 }],
+    checkins: [{ habitId: 'h-1', dayIndex: day1, done: true, updatedAt: 500 }],
+    notes: [{ habitId: 'h-1', dayIndex: day1, text: 'Keep me', updatedAt: 500 }],
     tasks: [
       {
-        id: 1,
+        id: 't-1',
         title: 'Alive Task',
         note: '',
         dueDay: day1,
@@ -418,7 +568,7 @@ test('SnapshotMerger.rebaseForRestore ensures restored historical records beat n
   const badNewerOtherDevice: DomainSnapshot = {
     habits: [
       {
-        id: 1,
+        id: 'h-1',
         name: 'Corrupted Name',
         color: '#EF4444',
         weekdays: 127,
@@ -429,11 +579,11 @@ test('SnapshotMerger.rebaseForRestore ensures restored historical records beat n
         updatedAt: 99999,
       },
     ],
-    checkins: [{ habitId: 1, dayIndex: day1, done: false, updatedAt: 99999 }],
-    notes: [{ habitId: 1, dayIndex: day1, text: 'Wiped', updatedAt: 99999 }],
+    checkins: [{ habitId: 'h-1', dayIndex: day1, done: false, updatedAt: 99999 }],
+    notes: [{ habitId: 'h-1', dayIndex: day1, text: 'Wiped', updatedAt: 99999 }],
     tasks: [
       {
-        id: 1,
+        id: 't-1',
         title: 'Alive Task',
         note: '',
         dueDay: day1,

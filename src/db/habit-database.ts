@@ -1,29 +1,43 @@
 import {
+  DEFAULT_TRACKER_SETTINGS,
   DomainSnapshot,
   Habit,
+  HabitBadge,
   HabitCheckin,
   HabitNote,
   ReminderSlot,
   ScheduleApplyScope,
   Task,
   TaskStatus,
+  TrackerSettings,
+  compareByCreatedAtAndId,
+  compareByHabitIdAndDay,
+  generateEntityUuid,
+  hasMeaningfulTrackerSettings,
   normalizeCheckinValue,
   normalizeDailyTarget,
+  normalizeHabitAppearance,
   normalizeHabitUnit,
   normalizeReminderSlotIds,
   normalizeReminderSlotLabel,
   normalizeReminderSlotTime,
+  normalizeTrackerSettings,
   normalizeWeeklyTarget,
 } from '../types/domain';
 import { CivilCalendar } from '../utils/civil-calendar';
 import { HabitSchedule } from '../utils/habit-schedule';
+import { RuntimeProfiler } from '../utils/profiler';
 
 const DB_NAME = 'habits_tracker_db';
-const DB_VERSION = 2;
+const DB_VERSION = 5;
+const SETTINGS_RECORD_ID = 'app';
+
+type StoredSettingsRecord = TrackerSettings & { id: string };
 
 export interface CreateHabitInput {
   name: string;
   color: string;
+  badge?: HabitBadge | null;
   weekdays: number;
   weeklyTarget?: number | null;
   dailyTarget?: number | null;
@@ -35,6 +49,7 @@ export interface CreateHabitInput {
 export interface UpdateHabitPatch {
   name?: string;
   color?: string;
+  badge?: HabitBadge | null;
   weekdays?: number;
   weeklyTarget?: number | null;
   dailyTarget?: number | null;
@@ -75,6 +90,13 @@ export interface UpdateTaskPatch {
   reminderSlotIds?: string[];
 }
 
+export interface DeleteReminderSlotResult {
+  deletedSlot: ReminderSlot | null;
+  updatedHabits: Habit[];
+  updatedTasks: Task[];
+  updatedSettings: TrackerSettings | null;
+}
+
 function normalizeHabitRecord(habit: Habit): Habit {
   const norm = HabitSchedule.normalizeHistory(
     habit.startDay,
@@ -83,18 +105,24 @@ function normalizeHabitRecord(habit: Habit): Habit {
     habit.scheduleHistory,
     habit.dailyTarget
   );
+  const appearance = normalizeHabitAppearance(habit.color, habit.badge);
   const {
     scheduleHistory: _ignored,
     dailyTarget: _ignoredDt,
     unit: _ignoredUnit,
     reminderSlotIds: _ignoredSlots,
+    badge: _ignoredBadge,
     ...rest
   } = habit;
   const cleaned: Habit = {
     ...rest,
+    color: appearance.color,
     weekdays: norm.weekdays,
     weeklyTarget: norm.weeklyTarget,
   };
+  if (appearance.badge) {
+    cleaned.badge = appearance.badge;
+  }
   if (norm.dailyTarget !== null) {
     cleaned.dailyTarget = norm.dailyTarget;
   }
@@ -186,7 +214,7 @@ export class HabitDatabase {
         const db = request.result;
 
         if (!db.objectStoreNames.contains('habits')) {
-          db.createObjectStore('habits', { keyPath: 'id', autoIncrement: true });
+          db.createObjectStore('habits', { keyPath: 'id' });
         }
 
         if (!db.objectStoreNames.contains('checkins')) {
@@ -206,11 +234,15 @@ export class HabitDatabase {
         }
 
         if (!db.objectStoreNames.contains('tasks')) {
-          db.createObjectStore('tasks', { keyPath: 'id', autoIncrement: true });
+          db.createObjectStore('tasks', { keyPath: 'id' });
         }
 
         if (!db.objectStoreNames.contains('reminderSlots')) {
           db.createObjectStore('reminderSlots', { keyPath: 'id' });
+        }
+
+        if (!db.objectStoreNames.contains('settings')) {
+          db.createObjectStore('settings', { keyPath: 'id' });
         }
       };
 
@@ -243,33 +275,71 @@ export class HabitDatabase {
   }
 
   public async getAllSnapshot(): Promise<DomainSnapshot> {
+    const startMs = RuntimeProfiler.enabled ? performance.now() : 0;
     const db = await this.open();
     const tx = db.transaction(
-      ['habits', 'checkins', 'notes', 'tasks', 'reminderSlots'],
+      ['habits', 'checkins', 'notes', 'tasks', 'reminderSlots', 'settings'],
       'readonly'
     );
 
-    const [habits, checkins, notes, tasks, reminderSlots] = await Promise.all([
+    const [habits, checkins, notes, tasks, reminderSlots, rawSettings] = await Promise.all([
       this.promisifyRequest<Habit[]>(tx.objectStore('habits').getAll()),
       this.promisifyRequest<HabitCheckin[]>(tx.objectStore('checkins').getAll()),
       this.promisifyRequest<HabitNote[]>(tx.objectStore('notes').getAll()),
       this.promisifyRequest<Task[]>(tx.objectStore('tasks').getAll()),
       this.promisifyRequest<ReminderSlot[]>(tx.objectStore('reminderSlots').getAll()),
+      this.promisifyRequest<StoredSettingsRecord | undefined>(
+        tx.objectStore('settings').get(SETTINGS_RECORD_ID)
+      ),
     ]);
 
     const sortedSlots = reminderSlots
       .map((s) => normalizeReminderSlotRecord(s))
       .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 
-    return {
-      habits: habits.map((h) => normalizeHabitRecord(h)).sort((a, b) => a.id - b.id),
-      checkins: checkins
-        .map((c) => normalizeCheckinRecord(c))
-        .sort((a, b) => a.habitId - b.habitId || a.dayIndex - b.dayIndex),
-      notes: notes.sort((a, b) => a.habitId - b.habitId || a.dayIndex - b.dayIndex),
-      tasks: tasks.map((t) => normalizeTaskRecord(t)).sort((a, b) => a.id - b.id),
+    const settings =
+      rawSettings && hasMeaningfulTrackerSettings(rawSettings)
+        ? normalizeTrackerSettings(rawSettings)
+        : undefined;
+
+    const result: DomainSnapshot = {
+      habits: habits.map((h) => normalizeHabitRecord(h)).sort(compareByCreatedAtAndId),
+      checkins: checkins.map((c) => normalizeCheckinRecord(c)).sort(compareByHabitIdAndDay),
+      notes: notes.sort(compareByHabitIdAndDay),
+      tasks: tasks.map((t) => normalizeTaskRecord(t)).sort(compareByCreatedAtAndId),
       ...(sortedSlots.length > 0 ? { reminderSlots: sortedSlots } : {}),
+      ...(settings ? { settings } : {}),
     };
+    if (RuntimeProfiler.enabled) {
+      RuntimeProfiler.record('db.getAllSnapshot', performance.now() - startMs);
+    }
+    return result;
+  }
+
+  public async getSettings(): Promise<TrackerSettings | null> {
+    const db = await this.open();
+    const tx = db.transaction('settings', 'readonly');
+    const raw = await this.promisifyRequest<StoredSettingsRecord | undefined>(
+      tx.objectStore('settings').get(SETTINGS_RECORD_ID)
+    );
+    return raw ? normalizeTrackerSettings(raw) : null;
+  }
+
+  public async updateSettings(
+    mutator: (current: TrackerSettings) => Partial<TrackerSettings>
+  ): Promise<TrackerSettings> {
+    const db = await this.open();
+    const tx = db.transaction('settings', 'readwrite');
+    const store = tx.objectStore('settings');
+    const existing = await this.promisifyRequest<StoredSettingsRecord | undefined>(
+      store.get(SETTINGS_RECORD_ID)
+    );
+    const current = existing ? normalizeTrackerSettings(existing) : { ...DEFAULT_TRACKER_SETTINGS };
+    const patch = mutator(current);
+    const next = normalizeTrackerSettings({ ...current, ...patch });
+    store.put({ id: SETTINGS_RECORD_ID, ...next });
+    await this.promisifyTx(tx);
+    return next;
   }
 
   private nextTimestamp(previousUpdatedAt?: number): number {
@@ -281,7 +351,7 @@ export class HabitDatabase {
   public async replaceSnapshot(snapshot: DomainSnapshot): Promise<void> {
     const db = await this.open();
     const tx = db.transaction(
-      ['habits', 'checkins', 'notes', 'tasks', 'reminderSlots'],
+      ['habits', 'checkins', 'notes', 'tasks', 'reminderSlots', 'settings'],
       'readwrite'
     );
 
@@ -290,12 +360,14 @@ export class HabitDatabase {
     const notesStore = tx.objectStore('notes');
     const tasksStore = tx.objectStore('tasks');
     const slotsStore = tx.objectStore('reminderSlots');
+    const settingsStore = tx.objectStore('settings');
 
     habitsStore.clear();
     checkinsStore.clear();
     notesStore.clear();
     tasksStore.clear();
     slotsStore.clear();
+    settingsStore.clear();
 
     for (const habit of snapshot.habits) {
       habitsStore.put(normalizeHabitRecord(habit));
@@ -312,23 +384,66 @@ export class HabitDatabase {
     for (const slot of snapshot.reminderSlots ?? []) {
       slotsStore.put(normalizeReminderSlotRecord(slot));
     }
+    if (snapshot.settings && hasMeaningfulTrackerSettings(snapshot.settings)) {
+      settingsStore.put({
+        id: SETTINGS_RECORD_ID,
+        ...normalizeTrackerSettings(snapshot.settings),
+      });
+    }
 
     await this.promisifyTx(tx);
   }
 
+  public async deleteAllData(): Promise<void> {
+    if (this.dbPromise) {
+      try {
+        const db = await this.dbPromise;
+        if (typeof db.close === 'function') {
+          db.close();
+        }
+      } catch {
+        // ignore if opening previously failed
+      } finally {
+        this.dbPromise = null;
+      }
+    }
+
+    if (typeof indexedDB !== 'undefined' && typeof indexedDB.deleteDatabase === 'function') {
+      const deleted = await new Promise<boolean>((resolve, reject) => {
+        const req = indexedDB.deleteDatabase(DB_NAME);
+        req.onsuccess = () => resolve(true);
+        req.onerror = () => reject(req.error ?? new Error('Failed to delete IndexedDB'));
+        req.onblocked = () => resolve(false);
+      });
+      if (deleted) {
+        return;
+      }
+    }
+
+    await this.replaceSnapshot({
+      habits: [],
+      checkins: [],
+      notes: [],
+      tasks: [],
+    });
+  }
+
   public async createHabit(input: CreateHabitInput): Promise<Habit> {
     const db = await this.open();
-    const now = Date.now();
+    const now = this.nextTimestamp();
     const tx = db.transaction('habits', 'readwrite');
     const store = tx.objectStore('habits');
+    const appearance = normalizeHabitAppearance(input.color, input.badge);
     const weeklyTarget = normalizeWeeklyTarget(input.weeklyTarget);
     const dailyTarget = normalizeDailyTarget(input.dailyTarget);
     const cleanUnit = dailyTarget !== null ? normalizeHabitUnit(input.unit) : null;
     const maskedWeekdays = input.weekdays & 0x7f;
     const cleanSlotIds = normalizeReminderSlotIds(input.reminderSlotIds);
-    const payload: Omit<Habit, 'id'> = {
+    const record: Habit = {
+      id: generateEntityUuid(),
       name: input.name.trim(),
-      color: input.color,
+      color: appearance.color,
+      ...(appearance.badge ? { badge: appearance.badge } : {}),
       weekdays: weeklyTarget !== null && maskedWeekdays === 0 ? 0x7f : maskedWeekdays,
       weeklyTarget,
       startDay: input.startDay,
@@ -339,19 +454,20 @@ export class HabitDatabase {
       ...(cleanUnit !== null ? { unit: cleanUnit } : {}),
       ...(cleanSlotIds.length > 0 ? { reminderSlotIds: cleanSlotIds } : {}),
     };
-    const key = await this.promisifyRequest<IDBValidKey>(store.add(payload));
+    store.add(record);
     await this.promisifyTx(tx);
-    return { id: Number(key), ...payload };
+    return record;
   }
 
-  public async updateHabit(id: number, patch: UpdateHabitPatch): Promise<Habit> {
+  public async updateHabit(id: string, patch: UpdateHabitPatch): Promise<Habit> {
     const db = await this.open();
     const tx = db.transaction('habits', 'readwrite');
     const store = tx.objectStore('habits');
-    const existing = await this.promisifyRequest<Habit | undefined>(store.get(id));
-    if (!existing) {
+    const rawExisting = await this.promisifyRequest<Habit | undefined>(store.get(id));
+    if (!rawExisting) {
       throw new Error(`Habit ${id} not found`);
     }
+    const existing = normalizeHabitRecord(rawExisting);
     const nextStartDay = patch.startDay !== undefined ? patch.startDay : existing.startDay;
     const rawNextWt =
       patch.weeklyTarget !== undefined
@@ -392,22 +508,31 @@ export class HabitDatabase {
         ? normalizeReminderSlotIds(patch.reminderSlotIds)
         : normalizeReminderSlotIds(existing.reminderSlotIds);
 
+    const nextAppearance = normalizeHabitAppearance(
+      patch.color !== undefined ? patch.color : existing.color,
+      patch.badge !== undefined ? patch.badge : existing.badge
+    );
+
     const {
       scheduleHistory: _prevHistory,
       dailyTarget: _prevDt,
       unit: _prevUnit,
       reminderSlotIds: _prevSlotIds,
+      badge: _prevBadge,
       ...existingWithoutExtras
     } = existing;
     const updated: Habit = {
       ...existingWithoutExtras,
       name: patch.name !== undefined ? patch.name.trim() : existing.name,
-      color: patch.color !== undefined ? patch.color : existing.color,
+      color: nextAppearance.color,
       weekdays: scheduleResult.weekdays,
       weeklyTarget: scheduleResult.weeklyTarget,
       startDay: nextStartDay,
       updatedAt: this.nextTimestamp(existing.updatedAt),
     };
+    if (nextAppearance.badge) {
+      updated.badge = nextAppearance.badge;
+    }
     if (scheduleResult.dailyTarget !== null) {
       updated.dailyTarget = scheduleResult.dailyTarget;
     }
@@ -425,7 +550,7 @@ export class HabitDatabase {
     return updated;
   }
 
-  public async setHabitArchived(id: number, archived: boolean): Promise<Habit> {
+  public async setHabitArchived(id: string, archived: boolean): Promise<Habit> {
     const db = await this.open();
     const tx = db.transaction('habits', 'readwrite');
     const store = tx.objectStore('habits');
@@ -445,7 +570,7 @@ export class HabitDatabase {
   }
 
   public async upsertCheckin(
-    habitId: number,
+    habitId: string,
     dayIndex: number,
     done: boolean,
     value?: number
@@ -469,7 +594,7 @@ export class HabitDatabase {
     return record;
   }
 
-  public async upsertNote(habitId: number, dayIndex: number, text: string): Promise<HabitNote> {
+  public async upsertNote(habitId: string, dayIndex: number, text: string): Promise<HabitNote> {
     const db = await this.open();
     const tx = db.transaction('notes', 'readwrite');
     const store = tx.objectStore('notes');
@@ -493,7 +618,8 @@ export class HabitDatabase {
     const tx = db.transaction('tasks', 'readwrite');
     const store = tx.objectStore('tasks');
     const cleanSlotIds = normalizeReminderSlotIds(input.reminderSlotIds);
-    const payload: Omit<Task, 'id'> = {
+    const record: Task = {
+      id: generateEntityUuid(),
       title: input.title.trim(),
       note: input.note.trim(),
       dueDay: input.dueDay,
@@ -506,12 +632,12 @@ export class HabitDatabase {
       createdAt: now,
       updatedAt: now,
     };
-    const key = await this.promisifyRequest<IDBValidKey>(store.add(payload));
+    store.add(record);
     await this.promisifyTx(tx);
-    return { id: Number(key), ...payload };
+    return record;
   }
 
-  public async updateTask(id: number, patch: UpdateTaskPatch): Promise<Task> {
+  public async updateTask(id: string, patch: UpdateTaskPatch): Promise<Task> {
     const db = await this.open();
     const tx = db.transaction('tasks', 'readwrite');
     const store = tx.objectStore('tasks');
@@ -574,17 +700,17 @@ export class HabitDatabase {
     return updated;
   }
 
-  public async deleteTask(id: number): Promise<void> {
+  public async deleteTask(id: string): Promise<Task | null> {
     const db = await this.open();
     const tx = db.transaction('tasks', 'readwrite');
     const store = tx.objectStore('tasks');
     const existing = await this.promisifyRequest<Task | undefined>(store.get(id));
     if (!existing) {
       await this.promisifyTx(tx);
-      return;
+      return null;
     }
     const now = this.nextTimestamp(existing.updatedAt);
-    const deleted: Task = {
+    const deleted: Task = normalizeTaskRecord({
       ...existing,
       completedDay:
         existing.completedDay !== undefined
@@ -595,9 +721,10 @@ export class HabitDatabase {
       repeatable: Boolean(existing.repeatable),
       deletedAt: now,
       updatedAt: now,
-    };
+    });
     store.put(deleted);
     await this.promisifyTx(tx);
+    return deleted;
   }
 
   private generateSlotId(): string {
@@ -654,25 +781,45 @@ export class HabitDatabase {
     return updated;
   }
 
-  public async deleteReminderSlot(id: string): Promise<void> {
+  public async deleteReminderSlot(id: string): Promise<DeleteReminderSlotResult> {
     const db = await this.open();
-    const tx = db.transaction(['reminderSlots', 'habits', 'tasks'], 'readwrite');
+    const tx = db.transaction(['reminderSlots', 'habits', 'tasks', 'settings'], 'readwrite');
     const slotsStore = tx.objectStore('reminderSlots');
     const habitsStore = tx.objectStore('habits');
     const tasksStore = tx.objectStore('tasks');
-    const [existingSlot, allHabits, allTasks] = await Promise.all([
+    const settingsStore = tx.objectStore('settings');
+    const [existingSlot, allHabits, allTasks, existingSettings] = await Promise.all([
       this.promisifyRequest<ReminderSlot | undefined>(slotsStore.get(id)),
       this.promisifyRequest<Habit[]>(habitsStore.getAll()),
       this.promisifyRequest<Task[]>(tasksStore.getAll()),
+      this.promisifyRequest<StoredSettingsRecord | undefined>(
+        settingsStore.get(SETTINGS_RECORD_ID)
+      ),
     ]);
     const now = this.nextTimestamp(existingSlot?.updatedAt);
+    let deletedSlot: ReminderSlot | null = null;
     if (existingSlot) {
-      slotsStore.put({
+      deletedSlot = normalizeReminderSlotRecord({
         ...existingSlot,
         deletedAt: now,
         updatedAt: now,
       });
+      slotsStore.put(deletedSlot);
     }
+    let updatedSettings: TrackerSettings | null = null;
+    if (existingSettings && existingSettings.taskReminderSlotId === id) {
+      const normalizedSettings = normalizeTrackerSettings(existingSettings);
+      updatedSettings = {
+        ...normalizedSettings,
+        taskReminderSlotId: null,
+        remindersUpdatedAt: this.nextTimestamp(normalizedSettings.remindersUpdatedAt),
+      };
+      settingsStore.put({
+        id: SETTINGS_RECORD_ID,
+        ...updatedSettings,
+      });
+    }
+    const updatedHabits: Habit[] = [];
     for (const habit of allHabits) {
       const currentIds = normalizeReminderSlotIds(habit.reminderSlotIds);
       if (currentIds.includes(id)) {
@@ -683,8 +830,10 @@ export class HabitDatabase {
           updatedAt: this.nextTimestamp(habit.updatedAt),
         });
         habitsStore.put(normalized);
+        updatedHabits.push(normalized);
       }
     }
+    const updatedTasks: Task[] = [];
     for (const task of allTasks) {
       const currentIds = normalizeReminderSlotIds(task.reminderSlotIds);
       if (currentIds.includes(id)) {
@@ -695,8 +844,10 @@ export class HabitDatabase {
           updatedAt: this.nextTimestamp(task.updatedAt),
         });
         tasksStore.put(normalized);
+        updatedTasks.push(normalized);
       }
     }
     await this.promisifyTx(tx);
+    return { deletedSlot, updatedHabits, updatedTasks, updatedSettings };
   }
 }
