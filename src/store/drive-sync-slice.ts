@@ -422,7 +422,9 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
       return Promise.resolve();
     }
     return runSerialized(() =>
-      executeAutoSyncPass({ forceFullCheck: options.forceFullCheck, interactive: false })
+      untrack(() =>
+        executeAutoSyncPass({ forceFullCheck: options.forceFullCheck, interactive: false })
+      )
     );
   };
 
@@ -474,7 +476,9 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
     clearDebounceTimer();
     if (!(await deps.ensureGoogleToken())) return;
     deps.onBanner(null);
-    await runSerialized(() => executeAutoSyncPass({ forceFullCheck: true, interactive: true }));
+    await runSerialized(() =>
+      untrack(() => executeAutoSyncPass({ forceFullCheck: true, interactive: true }))
+    );
   };
 
   const markDirty = (): void => {

@@ -228,47 +228,49 @@ export function createDomainSlice(deps: DomainSliceDeps): DomainSlice {
   };
 
   const applyFullSnapshot = (data: DomainSnapshot): void => {
-    const grouped = groupCheckinsByHabitId(data.checkins);
-    batch(() => {
-      setStore('habits', reconcile(data.habits, { key: 'id' }));
-      setStore('checkins', reconcile(data.checkins));
-      setStore('notes', reconcile(data.notes));
-      setStore('tasks', reconcile(data.tasks, { key: 'id' }));
-      if (data.reminderSlots && data.reminderSlots.length > 0) {
-        if (store.reminderSlots) {
-          setStore('reminderSlots', reconcile(data.reminderSlots, { key: 'id' }));
+    untrack(() => {
+      const grouped = groupCheckinsByHabitId(data.checkins);
+      batch(() => {
+        setStore('habits', reconcile(data.habits, { key: 'id' }));
+        setStore('checkins', reconcile(data.checkins));
+        setStore('notes', reconcile(data.notes));
+        setStore('tasks', reconcile(data.tasks, { key: 'id' }));
+        if (data.reminderSlots && data.reminderSlots.length > 0) {
+          if (store.reminderSlots) {
+            setStore('reminderSlots', reconcile(data.reminderSlots, { key: 'id' }));
+          } else {
+            setStore('reminderSlots', data.reminderSlots.slice());
+          }
         } else {
-          setStore('reminderSlots', data.reminderSlots.slice());
+          setStore('reminderSlots', undefined);
         }
-      } else {
-        setStore('reminderSlots', undefined);
-      }
-      if (data.settings && hasMeaningfulTrackerSettings(data.settings)) {
-        if (store.settings) {
-          setStore('settings', reconcile(data.settings));
+        if (data.settings && hasMeaningfulTrackerSettings(data.settings)) {
+          if (store.settings) {
+            setStore('settings', reconcile(data.settings));
+          } else {
+            setStore('settings', { ...data.settings });
+          }
         } else {
-          setStore('settings', { ...data.settings });
+          setStore('settings', undefined);
         }
-      } else {
-        setStore('settings', undefined);
-      }
-      for (const [habitId, prevList] of habitCheckinLists.entries()) {
-        if (!grouped.has(habitId) && prevList.length > 0) {
-          const empty: HabitCheckin[] = [];
-          habitCheckinLists.set(habitId, empty);
-          habitCheckinSignals.get(habitId)?.[1](empty);
+        for (const [habitId, prevList] of habitCheckinLists.entries()) {
+          if (!grouped.has(habitId) && prevList.length > 0) {
+            const empty: HabitCheckin[] = [];
+            habitCheckinLists.set(habitId, empty);
+            habitCheckinSignals.get(habitId)?.[1](empty);
+          }
         }
-      }
-      for (const [habitId, list] of grouped.entries()) {
-        habitCheckinLists.set(habitId, list);
-        habitCheckinSignals.get(habitId)?.[1](list);
-      }
-      setHabitsVer((v) => v + 1);
-      setCheckinsVer((v) => v + 1);
-      setNotesVer((v) => v + 1);
-      setTasksVer((v) => v + 1);
-      setSlotsVer((v) => v + 1);
-      publishSnapshot();
+        for (const [habitId, list] of grouped.entries()) {
+          habitCheckinLists.set(habitId, list);
+          habitCheckinSignals.get(habitId)?.[1](list);
+        }
+        setHabitsVer((v) => v + 1);
+        setCheckinsVer((v) => v + 1);
+        setNotesVer((v) => v + 1);
+        setTasksVer((v) => v + 1);
+        setSlotsVer((v) => v + 1);
+        publishSnapshot();
+      });
     });
   };
 
@@ -414,17 +416,19 @@ export function createDomainSlice(deps: DomainSliceDeps): DomainSlice {
   };
 
   const applySettingsInStore = (next: TrackerSettings | null | undefined): void => {
-    batch(() => {
-      if (next && hasMeaningfulTrackerSettings(next)) {
-        if (store.settings) {
-          setStore('settings', reconcile(next));
+    untrack(() => {
+      batch(() => {
+        if (next && hasMeaningfulTrackerSettings(next)) {
+          if (store.settings) {
+            setStore('settings', reconcile(next));
+          } else {
+            setStore('settings', { ...next });
+          }
         } else {
-          setStore('settings', { ...next });
+          setStore('settings', undefined);
         }
-      } else {
-        setStore('settings', undefined);
-      }
-      publishSnapshot();
+        publishSnapshot();
+      });
     });
   };
 
