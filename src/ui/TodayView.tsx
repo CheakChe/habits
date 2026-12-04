@@ -4,7 +4,7 @@ import type { TodayViewData } from '../types/views';
 import { CivilCalendar } from '../utils/civil-calendar';
 import { TodayHabitSortMode } from '../utils/today-board';
 import { Select } from './controls/Select';
-import { ChevronDownIcon, PlusIcon } from './Icons';
+import { ArrowUpDownIcon, ChevronDownIcon, PlusIcon } from './Icons';
 import { TodayHabitItem } from './today/TodayHabitItem';
 import { TodayTaskItem } from './today/TodayTaskItem';
 
@@ -126,10 +126,12 @@ export function TodayView(props: TodayViewProps): JSX.Element {
 
         <div class="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
           <section class="overflow-hidden rounded-2xl border border-white/[0.08] bg-surface lg:col-span-7">
-            <div class="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.06] px-6 py-3.5">
-              <div class="flex items-baseline gap-2.5">
-                <h2 class="font-display text-base font-semibold text-ink">Scheduled Habits</h2>
-                <span class="font-mono text-xs text-ink-subtle tabular-nums">
+            <div class="flex items-center justify-between gap-2 border-b border-white/[0.06] px-5 py-3.5 sm:px-6">
+              <div class="flex min-w-0 items-baseline gap-2 sm:gap-2.5">
+                <h2 class="truncate font-display text-base font-semibold text-ink">
+                  Scheduled Habits
+                </h2>
+                <span class="shrink-0 font-mono text-xs text-ink-subtle tabular-nums">
                   {scheduledHabits().length === 0
                     ? 'None today'
                     : `${completedHabitsCount()} of ${scheduledHabits().length}`}
@@ -138,13 +140,19 @@ export function TodayView(props: TodayViewProps): JSX.Element {
 
               <Select<TodayHabitSortMode>
                 ariaLabel="Sort scheduled habits"
+                compact={true}
                 portal={true}
+                icon={<ArrowUpDownIcon class="h-3.5 w-3.5 text-ink-subtle" />}
                 value={props.sortMode}
                 options={[
-                  { value: 'default', label: 'Default Order' },
-                  { value: 'unfinished_first', label: 'Unfinished First' },
-                  { value: 'reminder_time', label: 'Reminder Time' },
-                  { value: 'streak_desc', label: 'Streak: Highest' },
+                  { value: 'default', label: 'Default Order', shortLabel: 'Default' },
+                  {
+                    value: 'unfinished_first',
+                    label: 'Unfinished First',
+                    shortLabel: 'Unfinished',
+                  },
+                  { value: 'reminder_time', label: 'Reminder Time', shortLabel: 'Reminder' },
+                  { value: 'streak_desc', label: 'Streak: Highest', shortLabel: 'Streak' },
                   { value: 'name', label: 'Name A–Z' },
                 ]}
                 onChange={(next) => props.onChangeSortMode(next)}

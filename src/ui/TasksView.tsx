@@ -14,6 +14,7 @@ import { Select, SelectOption } from './controls/Select';
 import {
   AlertIcon,
   ArchiveIcon,
+  ArrowUpDownIcon,
   CheckIcon,
   ClockIcon,
   CloseIcon,
@@ -197,9 +198,10 @@ export function TasksView(props: TasksViewProps): JSX.Element {
             </Show>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2.5 sm:flex-nowrap">
+          <div class="flex items-center gap-2.5">
             <MultiSelect<TaskStatusBucket>
               ariaLabel="Filter tasks by status"
+              class="min-w-0 flex-1 sm:w-[232px] sm:flex-none"
               value={props.statusFilter}
               options={statusOptions()}
               allLabel={`All Statuses (${visibleTasks().length})`}
@@ -216,12 +218,14 @@ export function TasksView(props: TasksViewProps): JSX.Element {
 
             <Select<TaskSortMode>
               ariaLabel="Sort tasks"
+              portal={true}
+              icon={<ArrowUpDownIcon class="h-3.5 w-3.5 text-ink-subtle" />}
               value={props.sortMode}
               options={[
-                { value: 'default', label: 'Default Order' },
-                { value: 'due_asc', label: 'Due: Earliest' },
-                { value: 'due_desc', label: 'Due: Latest' },
-                { value: 'newest', label: 'Newest First' },
+                { value: 'default', label: 'Default Order', shortLabel: 'Default' },
+                { value: 'due_asc', label: 'Due: Earliest', shortLabel: 'Earliest' },
+                { value: 'due_desc', label: 'Due: Latest', shortLabel: 'Latest' },
+                { value: 'newest', label: 'Newest First', shortLabel: 'Newest' },
                 { value: 'title', label: 'Title A–Z' },
               ]}
               onChange={(val) => props.onChangeSortMode(val)}

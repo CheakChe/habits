@@ -13,15 +13,17 @@ import { resolveDateRange } from '../../src/utils/date-range';
 const TODAY = CivilCalendar.fromLocalDate(2026, 11, 25);
 
 describe('Controls & PWA', () => {
-  it('Select supports normal and portal mode, selection, and Escape dismissal', () => {
+  it('Select supports normal and portal mode, compact shortLabel, selection, and Escape dismissal', () => {
     const onChange = vi.fn();
     render(() => (
       <Select
         ariaLabel="Sort order"
         value="a"
+        compact={true}
         portal={true}
+        icon={<span data-testid="sort-icon" />}
         options={[
-          { value: 'a', label: 'Alpha', hint: '1', dotColor: '#3B82F6' },
+          { value: 'a', label: 'Alpha Order', shortLabel: 'Alpha', hint: '1', dotColor: '#3B82F6' },
           { value: 'b', label: 'Beta' },
         ]}
         onChange={onChange}
@@ -29,8 +31,11 @@ describe('Controls & PWA', () => {
     ));
 
     const trigger = screen.getByRole('button', { name: /sort order/i });
+    expect(screen.getByTestId('sort-icon')).toBeInTheDocument();
+    expect(trigger).toHaveTextContent('Alpha');
     fireEvent.click(trigger);
     expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /alpha order/i })).toBeInTheDocument();
 
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();

@@ -7,7 +7,7 @@ import { getStreakMilestone, isExactStreakMilestone } from '../utils/streaks/hab
 import { HabitsSortMode } from '../utils/today-board';
 import { Select } from './controls/Select';
 import { HabitBadge } from './HabitBadge';
-import { ArchiveIcon, ClockIcon, EditIcon, PlusIcon, RestoreIcon } from './Icons';
+import { ArchiveIcon, ArrowUpDownIcon, ClockIcon, EditIcon, PlusIcon, RestoreIcon } from './Icons';
 import { ALL_WEEKDAYS_MASK } from './constants';
 
 const EMPTY_SLOT_MAP: HabitsViewData['activeSlotMap'] = new Map();
@@ -78,13 +78,15 @@ export function HabitsView(props: HabitsViewProps): JSX.Element {
 
             <Select<HabitsSortMode>
               ariaLabel="Sort habits"
+              portal={true}
+              icon={<ArrowUpDownIcon class="h-3.5 w-3.5 text-ink-subtle" />}
               value={props.sortMode}
               options={[
-                { value: 'default', label: 'Default Order' },
-                { value: 'newest', label: 'Newest First' },
-                { value: 'reminder_time', label: 'Reminder Time' },
-                { value: 'streak_desc', label: 'Streak: Highest' },
-                { value: 'rate_desc', label: '30d Rate: Highest' },
+                { value: 'default', label: 'Default Order', shortLabel: 'Default' },
+                { value: 'newest', label: 'Newest First', shortLabel: 'Newest' },
+                { value: 'reminder_time', label: 'Reminder Time', shortLabel: 'Reminder' },
+                { value: 'streak_desc', label: 'Streak: Highest', shortLabel: 'Streak' },
+                { value: 'rate_desc', label: '30d Rate: Highest', shortLabel: '30d Rate' },
                 { value: 'name', label: 'Name A–Z' },
               ]}
               onChange={(next) => props.onChangeSortMode(next)}

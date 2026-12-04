@@ -602,3 +602,21 @@ export function LayersIcon(props: IconProps): JSX.Element {
     </svg>
   );
 }
+
+export function ArrowUpDownIcon(props: IconProps): JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      class={props.class ?? 'h-4 w-4'}
+      aria-hidden="true"
+    >
+      <path d="m7 15 5 5 5-5" />
+      <path d="m7 9 5-5 5 5" />
+    </svg>
+  );
+}

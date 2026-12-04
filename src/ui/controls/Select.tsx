@@ -8,6 +8,7 @@ import { computeClampedPopoverPosition, usePopoverDismiss } from './use-popover-
 export interface SelectOption<T extends string | number> {
   value: T;
   label: string;
+  shortLabel?: string;
   hint?: string;
   dotColor?: string;
   dotBadge?: HabitBadgeType;
@@ -21,6 +22,8 @@ interface SelectProps<T extends string | number> {
   ariaLabel?: string;
   class?: string;
   fullWidth?: boolean;
+  compact?: boolean;
+  icon?: JSX.Element;
   portal?: boolean;
 }
 
@@ -132,15 +135,36 @@ export function Select<T extends string | number>(props: SelectProps<T>): JSX.El
         aria-haspopup="listbox"
         aria-expanded={open()}
         onClick={() => setOpen((v) => !v)}
-        class={`flex h-10 max-w-full cursor-pointer items-center justify-between gap-3 rounded-xl border bg-surface px-3.5 text-xs font-medium whitespace-nowrap text-ink transition-colors ${
-          props.fullWidth ? 'w-full' : 'min-w-[140px] shrink-0 sm:min-w-[180px]'
+        class={`flex max-w-full cursor-pointer items-center justify-between border text-xs font-medium whitespace-nowrap text-ink transition-colors ${
+          props.compact
+            ? 'h-8 gap-1.5 rounded-lg bg-surface-elevated/75 px-2.5'
+            : 'h-10 gap-2.5 rounded-xl bg-surface px-3 sm:gap-3 sm:px-3.5'
+        } ${
+          props.fullWidth
+            ? 'w-full'
+            : props.compact
+              ? 'min-w-0 shrink-0'
+              : 'min-w-0 shrink-0 sm:min-w-[172px]'
         } ${open() ? 'border-accent' : 'border-white/[0.08] hover:border-white/20'}`}
       >
-        <span class="flex min-w-0 items-center gap-2">
+        <span class="flex min-w-0 items-center gap-1.5 sm:gap-2">
+          <Show when={props.icon}>
+            <span class="shrink-0">{props.icon}</span>
+          </Show>
           <Show when={selectedOption()?.dotColor}>
             {(dot) => <HabitBadge color={dot()} badge={selectedOption()?.dotBadge} size="xs" />}
           </Show>
-          <span class="truncate">{selectedOption()?.label ?? ''}</span>
+          <Show
+            when={selectedOption()?.shortLabel}
+            fallback={<span class="truncate">{selectedOption()?.label ?? ''}</span>}
+          >
+            {(short) => (
+              <>
+                <span class="truncate sm:hidden">{short()}</span>
+                <span class="hidden truncate sm:inline">{selectedOption()?.label ?? ''}</span>
+              </>
+            )}
+          </Show>
         </span>
         <ChevronDownIcon
           class={`h-3.5 w-3.5 shrink-0 text-ink-subtle transition-transform duration-150 ${
