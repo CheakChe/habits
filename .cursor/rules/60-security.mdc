@@ -1,0 +1,29 @@
+---
+description: OAuth client id, access tokens, and values that must not be logged
+alwaysApply: true
+---
+
+# Secrets
+
+Names come from `.env.example` and `vite.config.ts`. `.gitignore` ignores `.env*` and keeps `.env.example`.
+
+`VITE_GOOGLE_OAUTH_CLIENT_ID` is a public web client id. Vite inlines it as `__GOOGLE_OAUTH_CLIENT_ID__` (`vite.config.ts`, `src/vite-env.d.ts`). `SessionManager` reads that constant. An empty value leaves Guest mode available (`src/auth/session-manager.ts`).
+
+The access token is runtime state on `SessionManager` (`cachedAccessToken`). It is not an env var.
+
+## [MUST NOT]
+
+- NEVER paste an access token, a refresh flow, or `.env` / `.env.local` contents into code, a test fixture, a log, or a rule. A test may stub `__GOOGLE_OAUTH_CLIENT_ID__` with a fake client id, as `tests/ui/app.test.tsx` does.
+- NEVER log `cachedAccessToken`, an `Authorization` header, or snapshot bytes.
+- NEVER commit `.env` or `.env.local`.
+
+## [MUST]
+
+- MUST read the client id from `__GOOGLE_OAUTH_CLIENT_ID__` or from the `oauthClientId` dependency of `SessionManager`.
+- MUST add a new build-time setting in `vite.config.ts` and as an empty line in `.env.example`.
+
+## Self-check
+
+1. The diff has no access token and no real `.env` value.
+2. Logs and error strings do not include the bearer token.
+3. A new public setting is empty in `.env.example`.

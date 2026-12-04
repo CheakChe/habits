@@ -1,0 +1,53 @@
+---
+description: Use when adding a feature or moving a module across layers in habits
+alwaysApply: false
+---
+
+# Architecture
+
+## Context
+
+Entry: `src/main.tsx` renders `App` and registers the PWA service worker. `src/App.tsx` constructs one `TrackerStore` and passes props into `src/ui/`.
+
+Layers under `src/`:
+
+- `src/types/domain.ts`, `src/types/sync.ts` — entities and sync contracts. No utils or services.
+- `src/types/views.ts` — view models. May import utils.
+- `src/utils/` — pure calculations. No Solid, no IndexedDB, no Google HTTP.
+- `src/db/` — IndexedDB. `HabitDatabase` and `src/db/idb-helpers.ts`.
+- `src/auth/` — `SessionManager` (GIS token, guest vs google).
+- `src/sync/` — Drive client and service, Calendar client and executor, snapshot pack/unpack, merger, backup bytes.
+- `src/store/` — slices and selectors. `TrackerStore` wires them.
+- `src/ui/` — presentation. Props only.
+- `src/App.tsx` — the only composition root that may import the store.
+
+`npm run check:deps` runs dependency-cruiser with the bans in `.dependency-cruiser.cjs`.
+
+## [MUST NOT]
+
+- NEVER let a ui component construct `TrackerStore`, open IndexedDB, or call Google.
+- NEVER put a habit, task, or check-in rule in `src/App.tsx`. App maps store accessors to props.
+- NEVER put a second composition root in `src/main.tsx`.
+
+## [MUST]
+
+- MUST put a new calculation in `src/utils/`, call it from a store selector or slice, and pass the result to a ui component as props.
+- MUST put a new persisted field on the entity in `src/types/domain.ts`, normalize it in `src/utils/domain-normalizers.ts`, store it through `HabitDatabase`, and expose the mutation on `createDomainSlice`.
+- MUST wire a cross-slice effect as a callback in the `TrackerStore` constructor. Sample: `onDomainMutated` marks Drive dirty and refreshes the badge.
+- MUST add a heavy screen the way `HistoryView` and the modals are added: `lazy()` in `src/App.tsx`. Today, Habits, Tasks, and Entry stay eager imports.
+
+## [SHOULD]
+
+- SHOULD keep a new file in the layer that already owns that job. Drive revisions stay under the drive slice (`createDriveRevisionsSlice` is created inside `src/store/drive-sync-slice.ts`).
+
+## Examples
+
+Good: `TodayView` receives `todayData` and `onToggleCheckin`. `App.tsx` closes over `store`.
+
+Bad: `TodayView.tsx` imports `TrackerStore` or `HabitDatabase`.
+
+## Self-check
+
+1. The new import is allowed by `.dependency-cruiser.cjs`.
+2. UI received props. The store or a util owns the behavior.
+3. `TrackerStore` only gained a callback or a field.

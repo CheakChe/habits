@@ -1,0 +1,45 @@
+---
+description: TrackerStore slices, selectors, and local preferences
+globs: src/store/**/*.ts
+alwaysApply: false
+---
+
+# Store
+
+## Context
+
+- Facade: `TrackerStore` in `src/store/tracker-store.ts`. The constructor comment says it assembles slices, cross-domain callbacks, `init` / `dispose`, and view selectors.
+- Slice factories: `createAuthSlice`, `createFiltersSlice`, `createUiSlice`, `createDomainSlice`, `createDriveSyncSlice`, `createCalendarSyncSlice`. Each takes a deps object and returns a plain object of accessors and methods.
+- `RemindersController` in `src/store/reminders-controller.ts` is the class with a lifetime. `createDriveRevisionsSlice` and `createDriveSyncLifecycle` are owned by the drive slice.
+- Selectors: `src/store/board-selectors.ts`, `src/store/history-selectors.ts`, `history-summary-selector.ts`, `history-charts-selector.ts`, `history-advanced-selector.ts`. `createStoreViewSelectors` picks the active tab through `createDynamicActiveSelector` (`src/store/lazy-memo.ts`).
+- Browser keys: `PreferencesStorage` in `src/store/preferences-store.ts` (`localStorage`). Domain records are not stored there.
+
+## [MUST NOT]
+
+- NEVER import `src/ui/`.
+- NEVER add habit math, snapshot encoding, or a Google `fetch` to a slice. Call `src/utils/`, `HabitDatabase`, `DriveSyncService`, or `CalendarReminderService`.
+- NEVER put a new `localStorage` key outside `PreferencesStorage`. Session mode and email stay in `SessionManager` (`habits_session_mode`, `habits_google_email`).
+
+## [MUST]
+
+- MUST add slice behavior as `createXSlice(deps)` unless the object has a lifetime, as `RemindersController` does.
+- MUST register the slice on `TrackerStore` and connect other slices with callbacks in that constructor. Sample: `onDomainMutated` calls `this.drive.markDirty()`.
+- MUST put a derived view model in a selector file and expose it from `createStoreViewSelectors` when a screen reads it.
+- MUST keep domain writes on `createDomainSlice`. A successful mutation notifies `onDomainMutated`. Backup import notifies `onBackupImported`.
+
+## [SHOULD]
+
+- SHOULD pass another slice into deps instead of importing its module, as `createCalendarSyncSlice` takes `reminders: RemindersController`. Importing a shared type (`StatusBanner` from `ui-slice.ts`) or a helper the slice owns (drive revisions, history selector inputs) is the existing exception.
+- SHOULD use `import type` for those shared types.
+
+## Examples
+
+Good: a new filter persists through `PreferencesStorage` and the filters slice.
+
+Bad: `tracker-store.ts` computes a streak or opens IndexedDB itself.
+
+## Self-check
+
+1. The new behavior lives on a slice, a selector, or `PreferencesStorage`.
+2. `TrackerStore` only constructs it and passes callbacks.
+3. No `src/ui/` import and no new `localStorage` key in a slice.

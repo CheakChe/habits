@@ -1,0 +1,48 @@
+---
+description: Scripts, tests, CI, and the finish check for habits
+alwaysApply: false
+---
+
+# Workflows
+
+Confirmed from `package.json`, `.husky/pre-push`, `vitest.config.ts`, and `.github/workflows/`.
+
+## Commands
+
+- `npm run dev` — Vite on port 3000.
+- `npm run build` — production build.
+- `npm run analyze` — build with `ANALYZE=true`.
+- `npm run preview` — Vite preview.
+- `npm run typecheck` — `tsc --noEmit`.
+- `npm run lint` — `tsc --noEmit` and `eslint .`.
+- `npm run lint:fix` — `eslint . --fix`.
+- `npm run format` / `npm run format:check` — Prettier.
+- `npm run check:deadcode` — knip.
+- `npm run check:deps` — dependency-cruiser on `src/`.
+- `npm run check` — lint, format check, deps, knip, and `test:coverage`.
+- `npm run test` / `npm run test:all` — `vitest run`.
+- `npm run test:core` — Vitest project `core` (`tests/*.test.ts`, Node).
+- `npm run test:ui` — Vitest project `ui` (`tests/ui/**/*.test.{ts,tsx}`, jsdom, `tests/ui/setup.ts`).
+- `npm run test:coverage` — Vitest with the floors in `vitest.config.ts`.
+
+`npm run check` is the `.husky/pre-push` hook. CI (`.github/workflows/ci.yml`) runs `npm run check` and `npm run build` on Node 22 for pull requests to `main` or `master`. Deploy (`.github/workflows/deploy.yml`) builds and publishes GitHub Pages on a push to those branches.
+
+lint-staged runs `eslint --fix` and Prettier on staged `*.{ts,tsx,js,mjs,cjs}`, and Prettier on staged json, css, md, yml, and html.
+
+## [MUST NOT]
+
+- NEVER name a test command that is not in `package.json`. Jest is not a dependency.
+- NEVER describe a CI job that `.github/workflows/` does not contain.
+
+## [MUST]
+
+- MUST run `npm run check` before finishing a change under `src/` or `tests/`.
+- MUST put a non-UI test in `tests/*.test.ts` and a component test in `tests/ui/`.
+- MUST check `.cursor/rules` after the change. Update a rule the change made wrong. Leave a rule that still matches the code.
+- MUST propose unused or replaced code for deletion. Delete it only when the request asked for the deletion.
+
+## Self-check
+
+1. Every command named is in `scripts` in `package.json`.
+2. The test file is in the Vitest project that can import it (`core` is Node and does not render Solid).
+3. `.cursor/rules` was checked.

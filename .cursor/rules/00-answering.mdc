@@ -1,0 +1,19 @@
+---
+description: Required fact check for answers about this repository
+alwaysApply: true
+---
+
+# Facts in answers
+
+- MUST base a claim about this repository on a file that is open or was read. Name the file.
+- MUST write "I cannot confirm this" when a file, command, API, or metric was not checked.
+- MUST take script names from the `scripts` block in `package.json`.
+- MUST label an opinion when one is requested.
+- AVOID inventing files, imports, commands, coverage numbers, or API fields.
+- AVOID stating a dependency-cruiser ban that `.dependency-cruiser.cjs` does not contain.
+
+## Self-check
+
+1. Every repository fact names a file.
+2. Anything unread is marked.
+3. No invented command or API.

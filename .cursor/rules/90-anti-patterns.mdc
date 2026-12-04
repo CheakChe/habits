@@ -1,0 +1,64 @@
+---
+description: Banned patterns in habits. Use for any edit under src
+alwaysApply: true
+---
+
+# Anti-patterns
+
+The layer bans are enforced by `.dependency-cruiser.cjs` (`npm run check:deps`).
+
+### [MUST NOT] UI reaches past App
+
+- Where: `src/ui/`.
+- Why: `ui-components-must-not-depend-on-store` and `ui-must-not-depend-on-core-services`.
+- Do not: import `src/store/`, `src/auth/`, `src/db/`, or `src/sync/`.
+- Do: take data and callbacks as props. `src/App.tsx` owns `new TrackerStore()`. Sample: `TodayViewProps` in `src/ui/TodayView.tsx`.
+
+### [MUST NOT] Store renders UI
+
+- Where: `src/store/`.
+- Why: `store-must-not-depend-on-ui`.
+- Do not: import `src/ui/`.
+- Do: return accessors and plain values. `App.tsx` passes them down.
+
+### [MUST NOT] Core imports the app shell
+
+- Where: `src/auth/`, `src/db/`, `src/sync/`, `src/types/`, `src/utils/`.
+- Why: `core-must-not-depend-on-store-or-ui`.
+- Do not: import `src/store/` or `src/ui/`.
+- Do: keep pure functions in utils and I/O in db, auth, and sync. The store calls those modules.
+
+### [MUST NOT] Domain contracts import services
+
+- Where: `src/types/domain.ts`, `src/types/sync.ts`.
+- Why: `base-types-must-not-depend-on-utils-or-services`.
+- Do not: import `src/utils/`, `src/auth/`, `src/db/`, or `src/sync/` from those two files.
+- Do: put entities and sync contracts there. Report shapes stay next to the calculator (`src/utils/analytics/types.ts`, `src/utils/streaks/types.ts`). View models live in `src/types/views.ts`, which may import utils.
+
+### [MUST NOT] A second Google client
+
+- Where: `src/`.
+- Why: file sync, calendar sync, and the account email each have one caller.
+- Do not: call `https://www.googleapis.com/drive/v3/files` or `upload/drive` outside `src/sync/drive-api-client.ts`. Do not call `https://www.googleapis.com/calendar/` outside `src/sync/calendar-api-client.ts`.
+- Do: add a Drive file method on `DriveApiClient` and a Calendar method on the calendar client. The account email stays `fetchDriveUserEmail` in `src/auth/session-manager.ts` (`drive/v3/about`).
+
+### [MUST NOT] Logic parked on the facade
+
+- Where: `src/store/tracker-store.ts`.
+- Why: the class comment says it assembles slices, cross-domain callbacks, lifecycle, and view selectors.
+- Do not: add domain, sync, or analytics math to `TrackerStore`.
+- Do: put the behavior on the slice or util, and pass a callback in the constructor.
+
+### [MUST NOT] `console` in src
+
+- Where: `src/`. There is no `console.*` there now.
+- Why: it bypasses the UI banner and can print a token.
+- Do not: add `console.*`.
+- Do: surface a failure through the slice that already shows a banner (`onSyncErrorBanner` in `src/store/tracker-store.ts`) or throw `AuthError` / `NonRetryableError` from `src/utils/helpers.ts`.
+
+## Self-check
+
+1. `npm run check:deps` would still pass.
+2. A new Google HTTP call sits on the existing client.
+3. `TrackerStore` only gained wiring.
+4. No new `console.*` under `src/`.

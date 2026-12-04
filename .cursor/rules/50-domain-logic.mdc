@@ -1,0 +1,62 @@
+---
+description: Pure habit, task, streak, and analytics calculations
+globs: src/utils/**/*.ts
+alwaysApply: false
+---
+
+# Domain logic
+
+## Context
+
+`src/utils/` has no `solid-js` import and no `indexedDB` call. Selectors in `src/store/` call these functions. View models that stitch several results live in `src/types/views.ts`.
+
+Homes:
+
+- `src/utils/civil-calendar.ts` — civil day index and time zone.
+- `src/utils/habit-schedule.ts` — schedule versions and the check-in that applies on a day.
+- `src/utils/today-board.ts` — today partitions, sort modes, task status.
+- `src/utils/streaks/` — streak and period stats. Types in `streaks/types.ts`.
+- `src/utils/charts/` and the barrel `src/utils/charts-analytics.ts` — history chart buckets.
+- `src/utils/task-analytics.ts` — history task outcomes.
+- `src/utils/analytics/habit-resilience.ts`, `notes-insights.ts`, `cross-domain.ts`, `task-forecast.ts` — pieces of the advanced report. Types in `analytics/types.ts`.
+- `src/utils/advanced-analytics.ts` — `computeAdvancedAnalytics` composes those pieces.
+- `src/utils/domain-normalizers.ts` — field normalization shared by the database and the snapshot packer.
+- `src/utils/reminder-planner.ts` — reminder plan math. No Calendar HTTP.
+- `src/utils/entity-helpers.ts` — ids and stable sorts.
+- `src/utils/date-range.ts` — history range presets.
+- `src/utils/habit-appearance.ts` — badge and color normalization.
+- `src/utils/single-tab-lock.ts` and `src/utils/profiler.ts` — app infrastructure, not habit math.
+- `src/utils/helpers.ts` — `AuthError`, `NonRetryableError`, `withRetry`. Sync and auth import them. A new domain calculation does not go in this file.
+
+`src/utils/analytics/task-forecast.ts` is the advanced workload forecast. `src/utils/task-analytics.ts` is the history outcome summary. They stay separate.
+
+## [MUST NOT]
+
+- NEVER import `solid-js`, `src/store/`, `src/ui/`, `src/db/`, `src/auth/`, or `src/sync/` from `src/utils/`.
+- NEVER add a new advanced metric as a private block inside `computeAdvancedAnalytics`.
+- NEVER move report interfaces onto `src/types/domain.ts`. Entities stay there. Report shapes stay in `analytics/types.ts` or `streaks/types.ts`.
+
+## [MUST]
+
+- MUST add an advanced metric as an exported function in the analytics file that already owns that topic, then call it from `computeAdvancedAnalytics`.
+- MUST add a history chart bucket under `src/utils/charts/` and re-export it from `charts-analytics.ts` when the history charts selector needs it.
+- MUST take a day index and a time zone from `CivilCalendar` instead of a new `Date` helper.
+- MUST keep a function pure: inputs in, value out. No `localStorage` and no `fetch`.
+
+## [SHOULD]
+
+- SHOULD put a type that only that calculator returns next to it, as `WeeklyTaskBucket` is next to the functions in `task-analytics.ts`.
+- SHOULD cover the new function from `tests/*.test.ts`.
+
+## Examples
+
+Good: `computeWorkloadForecast` lives in `analytics/task-forecast.ts` and `advanced-analytics.ts` calls it.
+
+Bad: `advanced-analytics.ts` inlines a new forecast, or `today-board.ts` calls `indexedDB`.
+
+## Self-check
+
+1. The file still does not import Solid, the store, the database, or sync.
+2. `computeAdvancedAnalytics` only gained a call.
+3. History task outcomes and the workload forecast stayed in their own files.
+4. The entity type stayed in `src/types/domain.ts`.

@@ -1,0 +1,44 @@
+---
+description: SolidJS views, props, and Tailwind in the habits UI
+globs: src/ui/**/*.ts,src/ui/**/*.tsx,src/App.tsx,src/main.tsx
+alwaysApply: false
+---
+
+# Solid UI
+
+## Context
+
+- Composition root: `src/App.tsx`. It constructs `TrackerStore` and is the only file under `src/` that imports `src/store/`.
+- View sample: `src/ui/TodayView.tsx` (`TodayViewProps`).
+- Eager screens: Entry, Today, Habits, Tasks. Lazy screens: `HistoryView`, the modals, and `ProfilerOverlay` (`lazy()` in `App.tsx`).
+- Styles: Tailwind classes in `class`. Source stylesheet `src/index.css`. Prettier sorts Tailwind classes.
+- `src/main.tsx` renders `App` and calls `registerSW` from `virtual:pwa-register`.
+
+## [MUST NOT]
+
+- NEVER import `src/store/`, `src/auth/`, `src/db/`, or `src/sync/` from `src/ui/` or add a second store import beside `App.tsx`.
+- NEVER compute streak, forecast, or schedule rules inside a component. Those functions live in `src/utils/`.
+- NEVER fetch Google APIs from a component.
+
+## [MUST]
+
+- MUST pass domain data and mutations as props. Callbacks that write stay `async` and return `Promise<void>`, as `onToggleCheckin` does.
+- MUST add a new modal or the history screen through `lazy()` in `App.tsx`, then pass props from the store accessors.
+- MUST keep local view state (open panel, hover, draft text) in the component with `createSignal` or `createMemo`.
+
+## [SHOULD]
+
+- SHOULD use `Show`, `For`, and `Switch` / `Match` from `solid-js` for conditional UI.
+- SHOULD share a popover dismiss through `src/ui/controls/use-popover-dismiss.ts` instead of a new document listener.
+
+## Examples
+
+Good: `TodayView` imports `TodayViewData` from `src/types/views.ts` and renders props.
+
+Bad: a view file calls `store.domain.saveHabit` or `indexedDB.open`.
+
+## Self-check
+
+1. The component file does not import the store, db, auth, or sync.
+2. A write callback is passed in from `App.tsx`.
+3. A new heavy screen is loaded with `lazy()`.

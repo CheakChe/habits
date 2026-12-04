@@ -1,0 +1,42 @@
+---
+description: IndexedDB, Drive snapshot sync, and Calendar reminders
+globs: src/db/**/*.ts,src/auth/**/*.ts,src/sync/**/*.ts
+alwaysApply: false
+---
+
+# Persistence
+
+## Context
+
+- IndexedDB: `src/db/habit-database.ts`. `DB_NAME` is `habits_tracker_db`. `DB_VERSION` is `5`. `onupgradeneeded` calls `ensureHabitDatabaseSchema` in `src/db/idb-helpers.ts`. Stores: `habits`, `checkins`, `notes`, `tasks`, `reminderSlots`, `settings`. `indexedDB.open` and `indexedDB.deleteDatabase` appear only in `habit-database.ts`.
+- Session: `SessionManager` in `src/auth/session-manager.ts`. Scopes are `WORKSPACE_SCOPES` (`drive.appdata`, `calendar.app.created`). The email read is `GET https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)`.
+- Drive files: `DriveApiClient` (`src/sync/drive-api-client.ts`) talks to `drive/v3/files` and `upload/drive/v3/files`. `DriveSyncService` packs, merges, and uploads. Snapshot filename in the client is `habits-snapshot.bin`.
+- Snapshot bytes: `src/sync/snapshot-codec.ts` re-exports `packSnapshot` and `unpackSnapshot`. Merge policy is `mergeSnapshots` / `rebaseSnapshotForRestore` in `src/sync/snapshot-merger.ts`. File backup bytes are `src/sync/backup-service.ts`.
+- Calendar: HTTP stays in `src/sync/calendar-api-client.ts` (`calendar/v3`). `CalendarSyncExecutor` plans and applies. `CalendarReminderService` lazy-imports that executor.
+- Errors: `AuthError`, `NonRetryableError`, and `withRetry` live in `src/utils/helpers.ts`. `ConcurrentSyncError` lives in `drive-api-client.ts`. Drive `412` becomes `ConcurrentSyncError`.
+- Guest: `DriveApiClient.ensureGoogleAccess` throws `NonRetryableError` when mode is not `google`.
+
+## [MUST NOT]
+
+- NEVER call `indexedDB.open` outside `HabitDatabase`.
+- NEVER `fetch` Drive file or upload URLs outside `DriveApiClient`, or Calendar URLs outside `calendar-api-client.ts`.
+- NEVER log the access token or the snapshot body.
+- NEVER treat a missing OAuth client id as a crashed app. Guest mode still opens the local database.
+
+## [MUST]
+
+- MUST add a new object store in `ensureHabitDatabaseSchema` and increment `DB_VERSION`. That helper creates a store only when `objectStoreNames` does not already contain it, so a new index on an existing store needs its own branch in `onupgradeneeded` plus the version bump.
+- MUST send a new Drive file operation through `DriveApiClient` and keep packing in the snapshot modules. `DriveSyncService` is the orchestrator.
+- MUST classify a permanent failure as `NonRetryableError` or `AuthError`, and a transient Google failure as a retryable `Error` that `withRetry` can repeat.
+- MUST keep reminder schedule math in `src/utils/reminder-planner.ts`. The Calendar client only sends the events the executor already planned.
+
+## [SHOULD]
+
+- SHOULD cover a db or sync change with a test in `tests/*.test.ts` (Vitest project `core`). Coverage floors for `src/sync/**` and `src/db/**` are in `vitest.config.ts`. `src/sync/snapshot-codec.ts` is excluded from coverage.
+
+## Self-check
+
+1. IndexedDB is still opened only in `HabitDatabase`.
+2. A new Google file or calendar call is on the existing client.
+3. A schema change bumps `DB_VERSION`. An index on an existing store is created when that store is already present.
+4. The token and snapshot bytes are not in a log or an error string.

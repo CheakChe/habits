@@ -1,0 +1,37 @@
+---
+description: Core context for habits
+alwaysApply: true
+---
+
+# habits
+
+Offline-first SolidJS habit and task tracker. Vite, TypeScript 6 (`typescript` alias `npm:@typescript/typescript6`), Tailwind 4. The only runtime dependency is `solid-js`. Optional Google Drive `drive.appdata` binary snapshot sync and Google Calendar `calendar.app.created` reminders. Without `VITE_GOOGLE_OAUTH_CLIENT_ID`, Guest mode uses IndexedDB. Source: `README.md`, `package.json`, `.env.example`.
+
+## Bans
+
+- NEVER import `src/store/` from `src/ui/`. NEVER import `src/ui/` from `src/store/`.
+- NEVER import `src/auth/`, `src/db/`, or `src/sync/` from `src/ui/` or `src/App.tsx`.
+- NEVER import `src/store/` or `src/ui/` from `src/auth/`, `src/db/`, `src/sync/`, `src/types/`, or `src/utils/`.
+- NEVER import `src/auth/`, `src/db/`, `src/sync/`, or `src/utils/` from `src/types/domain.ts` or `src/types/sync.ts`. `src/types/views.ts` may import utils.
+- NEVER add `any` or `@ts-nocheck`.
+- NEVER edit `.env`, `.env.local`, or `package.json`, and NEVER commit or push, unless asked.
+- NEVER log an access token, an `Authorization` header, or snapshot bytes.
+
+## Code
+
+- Relative imports. No path alias and no file extension. Match the neighboring file.
+- `.tsx` files are PascalCase. `.ts` files are kebab-case. Functions are camelCase. Classes are PascalCase. Source: `eslint.config.mjs` (`unicorn/filename-case`).
+- Comments are English and only for non-obvious logic.
+- Check `package.json` before adding a package.
+
+## Before you finish
+
+- MUST run `npm run check` after a change under `src/` or `tests/`. That command is the `.husky/pre-push` hook and the verify job in `.github/workflows/ci.yml`.
+- MUST check `.cursor/rules`. Update a rule this change made wrong. Leave a rule that still matches the code.
+- MUST propose unused leftovers for deletion. Delete them only if asked.
+
+## Self-check
+
+1. The import direction matches `.dependency-cruiser.cjs`.
+2. `npm run check` was run, or the change is outside `src/` and `tests/`.
+3. A rule that the change made wrong was updated.

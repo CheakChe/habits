@@ -1,0 +1,56 @@
+---
+description: TypeScript and ESLint standards for habits source and tests
+globs: src/**/*.ts,src/**/*.tsx,tests/**/*.ts,tests/**/*.tsx
+alwaysApply: false
+---
+
+# TypeScript
+
+## Context
+
+`tsconfig.json`: `strict`, `noUnusedLocals`, `noImplicitOverride`, `noFallthroughCasesInSwitch`, `noEmit`, `moduleResolution` `bundler`, `jsx` `preserve`, `jsxImportSource` `solid-js`. `allowImportingTsExtensions` is on. Imports in `src/` omit the extension.
+
+ESLint (`eslint.config.mjs`): `recommendedTypeChecked`, `eslint-plugin-solid` on `src/**/*.{ts,tsx}`, Prettier last. Unused vars are `warn` with `argsIgnorePattern` and `varsIgnorePattern` `^_`. `unicorn/filename-case` is PascalCase for `src/**/*.tsx` except `src/main.tsx`, and kebab-case for `src/**/*.ts`, `src/main.tsx`, and tests.
+
+Prettier (`.prettierrc.json`): semicolons, single quotes, trailing commas `es5`, `printWidth` 100, `prettier-plugin-tailwindcss` with `src/index.css`.
+
+`noUncheckedIndexedAccess` and `verbatimModuleSyntax` are not enabled.
+
+## [MUST NOT]
+
+- NEVER use `any`. NEVER add `@ts-nocheck` or `@ts-ignore`.
+- NEVER add a path alias or a `#/` import. NEVER add a `.ts` or `.js` extension to an import. Match the neighboring file.
+- NEVER rename a `.tsx` component file to kebab-case or a `.ts` module to PascalCase.
+
+## [MUST]
+
+- MUST type the arguments and return of an exported function.
+- MUST prefix an unused argument or variable with `_`.
+- MUST import Solid JSX types and control-flow components from `solid-js`.
+
+## [SHOULD]
+
+- SHOULD use `import type` for a type-only import, as `src/ui/TodayView.tsx` and `src/store/view-selectors.ts` do.
+- SHOULD write a large number with separators, as `86_400_000` in `src/utils/civil-calendar.ts`.
+- SHOULD return early on a refusal. Keep braces when the neighboring file uses them. This repo does not require braces on a single-line `if`.
+
+## Examples
+
+Good:
+
+```ts
+import type { Task } from '../types/domain';
+```
+
+Bad:
+
+```ts
+import { Task } from '@/types/domain.js';
+```
+
+## Self-check
+
+1. The import is relative and has no extension.
+2. There is no `any`.
+3. The filename matches `unicorn/filename-case`.
+4. Formatting matches `.prettierrc.json`.
