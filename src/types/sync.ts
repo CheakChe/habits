@@ -1,4 +1,3 @@
-import { DesiredReminderEvent } from '../utils/reminder-planner';
 import { DomainSnapshot } from './domain';
 
 export const MAX_REVISIONS_TO_KEEP = 10;
@@ -54,6 +53,22 @@ export interface DriveRevisionRestoreResult {
   restoredSnapshot: DomainSnapshot;
   restoredBytes: Uint8Array;
   summary: SnapshotSummary;
+}
+
+export interface DesiredReminderEvent {
+  dayIndex: number;
+  slotId: string;
+  slotLabel: string;
+  slotTime: string;
+  dateStr: string;
+  summary: string;
+  description: string;
+  habitsCount?: number;
+  tasksCount?: number;
+  startDateTime: string;
+  endDateTime: string;
+  timeZone: string;
+  signature: string;
 }
 
 export interface CalendarSyncPlan {

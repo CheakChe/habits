@@ -1,9 +1,6 @@
 import { JSX, Match, Switch } from 'solid-js';
-import {
-  HabitBadge as HabitBadgeType,
-  HabitIconId,
-  normalizeHabitAppearance,
-} from '../types/domain';
+import { HabitBadge as HabitBadgeType, HabitIconId } from '../types/domain';
+import { normalizeHabitAppearance } from '../utils/habit-appearance';
 
 export function HabitIconSvg(props: { id: HabitIconId; class?: string }): JSX.Element {
   const cls = () => props.class ?? 'w-3.5 h-3.5';

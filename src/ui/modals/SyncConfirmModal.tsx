@@ -1,6 +1,6 @@
 import { JSX, Show } from 'solid-js';
 import { SyncPreparationResult } from '../../types/sync';
-import { Helpers } from '../../utils/helpers';
+import { formatByteSize } from '../../utils/helpers';
 import { CloudSyncIcon } from '../Icons';
 import { ModalShell } from './ModalShell';
 
@@ -69,8 +69,7 @@ export function SyncConfirmModal(props: SyncConfirmModalProps): JSX.Element {
                       : undefined
                   }
                 >
-                  {pending().summary.tasksCount} ·{' '}
-                  {Helpers.formatByteSize(pending().summary.byteSize)}
+                  {pending().summary.tasksCount} · {formatByteSize(pending().summary.byteSize)}
                 </span>
               </div>
             </div>

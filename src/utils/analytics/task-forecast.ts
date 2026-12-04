@@ -1,6 +1,6 @@
 import { Habit, HabitCheckin, Task } from '../../types/domain';
 import { CivilCalendar } from '../civil-calendar';
-import { HabitSchedule } from '../habit-schedule';
+import { getHabitScheduleAtDay, isHabitCheckinDoneForDay } from '../habit-schedule';
 import { resolveTaskStatus } from './shared';
 import {
   BacklogFlowBucket,
@@ -379,7 +379,7 @@ export function computeWorkloadForecast(
     if (c.dayIndex < todayWs || c.dayIndex > todayWe) continue;
     const h = activeHabitById.get(c.habitId);
     if (!h || c.dayIndex < h.startDay) continue;
-    if (HabitSchedule.isCheckinDoneForDay(h, c, c.dayIndex)) {
+    if (isHabitCheckinDoneForDay(h, c, c.dayIndex)) {
       doneInCurrentWeekByHabit.set(h.id, (doneInCurrentWeekByHabit.get(h.id) ?? 0) + 1);
     }
   }
@@ -393,7 +393,7 @@ export function computeWorkloadForecast(
 
     for (const h of habits) {
       if (h.archivedAt !== null || h.startDay > dayIndex) continue;
-      const sc = HabitSchedule.getAtDay(h, dayIndex);
+      const sc = getHabitScheduleAtDay(h, dayIndex);
       if (sc.weeklyTarget === null) {
         if (CivilCalendar.isScheduled(sc.weekdays, dayIndex)) {
           fixedHabitsCount += 1;

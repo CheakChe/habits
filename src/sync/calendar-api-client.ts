@@ -1,6 +1,6 @@
 import { SessionMode } from '../types/domain';
-import { AuthError, Helpers, NonRetryableError } from '../utils/helpers';
-import { DesiredReminderEvent } from '../utils/reminder-planner';
+import type { DesiredReminderEvent } from '../types/sync';
+import { AuthError, NonRetryableError, withRetry } from '../utils/helpers';
 
 const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3';
 const SECONDARY_CALENDAR_SUMMARY = 'Habits Reminders';
@@ -122,7 +122,7 @@ export class CalendarApiClient {
         qs.set('pageToken', pageToken);
       }
       const url = `${CALENDAR_API_BASE}/users/me/calendarList?${qs.toString()}`;
-      const res = await Helpers.withRetry(async () => {
+      const res = await withRetry(async () => {
         const response = await fetch(url, {
           headers: this.authHeaders(accessToken),
         });
@@ -174,7 +174,7 @@ export class CalendarApiClient {
         qs.set('pageToken', pageToken);
       }
       const url = `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events?${qs.toString()}`;
-      const res = await Helpers.withRetry(async () => {
+      const res = await withRetry(async () => {
         const response = await fetch(url, {
           headers: this.authHeaders(accessToken),
         });
@@ -237,7 +237,7 @@ export class CalendarApiClient {
   }
 
   public async createCalendar(token: string, timeZone: string): Promise<string> {
-    const createdCalRes = await Helpers.withRetry(async () => {
+    const createdCalRes = await withRetry(async () => {
       const res = await fetch(`${CALENDAR_API_BASE}/calendars`, {
         method: 'POST',
         headers: {
@@ -267,7 +267,7 @@ export class CalendarApiClient {
     calendarId: string,
     timeZone: string
   ): Promise<void> {
-    await Helpers.withRetry(async () => {
+    await withRetry(async () => {
       const res = await fetch(`${CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}`, {
         method: 'PATCH',
         headers: {
@@ -284,7 +284,7 @@ export class CalendarApiClient {
   }
 
   public async deleteEvent(token: string, calendarId: string, eventId: string): Promise<void> {
-    await Helpers.withRetry(async () => {
+    await withRetry(async () => {
       const res = await fetch(
         `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
         {
@@ -308,7 +308,7 @@ export class CalendarApiClient {
     eventId: string,
     desired: DesiredReminderEvent
   ): Promise<void> {
-    await Helpers.withRetry(async () => {
+    await withRetry(async () => {
       const res = await fetch(
         `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
         {
@@ -332,7 +332,7 @@ export class CalendarApiClient {
     calendarId: string,
     desired: DesiredReminderEvent
   ): Promise<void> {
-    await Helpers.withRetry(async () => {
+    await withRetry(async () => {
       const res = await fetch(
         `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events`,
         {
@@ -354,7 +354,7 @@ export class CalendarApiClient {
   public async deleteCalendarResource(token: string, calendarId: string): Promise<void> {
     if (!calendarId.trim()) return;
 
-    await Helpers.withRetry(async () => {
+    await withRetry(async () => {
       const res = await fetch(`${CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}`, {
         method: 'DELETE',
         headers: this.authHeaders(token),

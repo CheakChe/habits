@@ -1,11 +1,7 @@
 import { DomainSnapshot, SessionMode } from '../types/domain';
-import { CalendarSyncApplyResult, CalendarSyncPlan } from '../types/sync';
-import { Helpers } from '../utils/helpers';
-import {
-  DesiredReminderEvent,
-  ReminderPlanner,
-  ReminderPreferences,
-} from '../utils/reminder-planner';
+import { CalendarSyncApplyResult, CalendarSyncPlan, DesiredReminderEvent } from '../types/sync';
+import { withRetry } from '../utils/helpers';
+import { ReminderPlanner, ReminderPreferences } from '../utils/reminder-planner';
 import { CalendarApiClient, GoogleCalendarResource } from './calendar-api-client';
 
 export type { CalendarSyncApplyResult, CalendarSyncPlan };
@@ -69,7 +65,7 @@ export class CalendarSyncExecutor {
         liveCalendars.push(fromList);
         continue;
       }
-      const meta = await Helpers.withRetry(() => this.api.fetchCalendarMeta(token, candidateId));
+      const meta = await withRetry(() => this.api.fetchCalendarMeta(token, candidateId));
       if (meta && !meta.deleted && meta.id) {
         liveCalendars.push(meta);
       }

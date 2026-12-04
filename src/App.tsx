@@ -1,34 +1,60 @@
-import { For, JSX, Match, Show, Switch, createSignal, onCleanup, onMount } from 'solid-js';
+import {
+  For,
+  JSX,
+  Match,
+  Show,
+  Suspense,
+  Switch,
+  createSignal,
+  lazy,
+  onCleanup,
+  onMount,
+} from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { BlockedTabView } from './ui/BlockedTabView';
 import { EntryView } from './ui/EntryView';
 import { HabitsView } from './ui/HabitsView';
-import { HistoryView } from './ui/HistoryView';
+import { DriveSyncButton } from './ui/DriveSyncButton';
 import {
-  CheckIcon,
   CloseIcon,
-  CloudSyncIcon,
   DriveIcon,
   HabitsTabIcon,
   HistoryTabIcon,
   TasksTabIcon,
   TodayTabIcon,
-  WifiOffIcon,
 } from './ui/Icons';
-import { AccountModal } from './ui/modals/AccountModal';
-import { DriveRevisionsModal } from './ui/modals/DriveRevisionsModal';
-import { HabitModal } from './ui/modals/HabitModal';
-import { RemindersModal } from './ui/modals/RemindersModal';
-import { SyncConfirmModal } from './ui/modals/SyncConfirmModal';
-import { TaskModal } from './ui/modals/TaskModal';
 import { TasksView } from './ui/TasksView';
 import { TodayView } from './ui/TodayView';
-import { Task } from './types/domain';
-import { Helpers } from './utils/helpers';
+import type { Task } from './types/domain';
+import { formatByteSize } from './utils/helpers';
 import { OfflineBanner, PWAInstallButton } from './ui/PwaControls';
-import { ProfilerOverlay } from './ui/ProfilerOverlay';
 import { TrackerStore } from './store/tracker-store';
 import { SingleTabLock, TabLockStatus } from './utils/single-tab-lock';
+
+const HistoryView = lazy(() =>
+  import('./ui/HistoryView').then((m) => ({ default: m.HistoryView }))
+);
+const HabitModal = lazy(() =>
+  import('./ui/modals/HabitModal').then((m) => ({ default: m.HabitModal }))
+);
+const TaskModal = lazy(() =>
+  import('./ui/modals/TaskModal').then((m) => ({ default: m.TaskModal }))
+);
+const SyncConfirmModal = lazy(() =>
+  import('./ui/modals/SyncConfirmModal').then((m) => ({ default: m.SyncConfirmModal }))
+);
+const AccountModal = lazy(() =>
+  import('./ui/modals/AccountModal').then((m) => ({ default: m.AccountModal }))
+);
+const RemindersModal = lazy(() =>
+  import('./ui/modals/RemindersModal').then((m) => ({ default: m.RemindersModal }))
+);
+const DriveRevisionsModal = lazy(() =>
+  import('./ui/modals/DriveRevisionsModal').then((m) => ({ default: m.DriveRevisionsModal }))
+);
+const ProfilerOverlay = lazy(() =>
+  import('./ui/ProfilerOverlay').then((m) => ({ default: m.ProfilerOverlay }))
+);
 
 const NAV_ITEMS = [
   { id: 'today', label: 'Today', icon: TodayTabIcon },
@@ -70,9 +96,7 @@ export default function App(): JSX.Element {
 
   const handleExportBackup = async () => {
     const exported = await store.domain.exportBackup();
-    store.ui.showSuccessBanner(
-      `Backup exported (${Helpers.formatByteSize(exported.bytes.byteLength)}).`
-    );
+    store.ui.showSuccessBanner(`Backup exported (${formatByteSize(exported.bytes.byteLength)}).`);
     return exported;
   };
 
@@ -228,109 +252,17 @@ export default function App(): JSX.Element {
                     </button>
                   }
                 >
-                  {(() => {
-                    const autoEnabled = () => store.drive.autoSyncEnabled();
-                    const busy = () => store.drive.syncBusy();
-                    const online = () => store.drive.isOnline();
-                    const hasToken = () => store.auth.hasGoogleToken();
-                    const dirty = () => store.drive.dirty();
-                    const syncErr = () => store.drive.lastSyncError();
-
-                    const buttonClass = () => {
-                      if (!autoEnabled()) {
-                        return 'inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-accent px-3.5 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-accent-hover disabled:opacity-50';
-                      }
-                      if (busy() || !online()) {
-                        return 'inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-white/[0.08] bg-surface px-3.5 text-xs font-medium whitespace-nowrap text-ink-secondary transition-colors hover:bg-surface-elevated disabled:opacity-60';
-                      }
-                      if (!hasToken()) {
-                        return dirty()
-                          ? 'inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3.5 text-xs font-medium whitespace-nowrap text-warning-soft transition-colors hover:bg-warning/15'
-                          : 'inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-white/[0.08] bg-surface px-3.5 text-xs font-medium whitespace-nowrap text-ink-subtle transition-colors hover:bg-surface-elevated hover:text-ink';
-                      }
-                      if (syncErr()) {
-                        return 'inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-danger/35 bg-danger/10 px-3.5 text-xs font-medium whitespace-nowrap text-danger-soft transition-colors hover:bg-danger/15';
-                      }
-                      if (dirty()) {
-                        return 'inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-accent/35 bg-accent/10 px-3.5 text-xs font-medium whitespace-nowrap text-accent-tint transition-colors hover:bg-accent/15';
-                      }
-                      return 'inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-white/[0.08] bg-surface px-3.5 text-xs font-medium whitespace-nowrap text-ink-subtle transition-colors hover:bg-surface-elevated hover:text-ink';
-                    };
-
-                    const label = () => {
-                      if (!autoEnabled()) {
-                        return busy()
-                          ? 'Syncing...'
-                          : hasToken()
-                            ? 'Sync Drive'
-                            : 'Reconnect Drive';
-                      }
-                      if (busy()) return 'Syncing...';
-                      if (!online()) return 'Offline';
-                      if (!hasToken()) return dirty() ? 'Tap to sync' : 'Drive paused';
-                      if (syncErr()) return 'Retry sync';
-                      if (dirty()) return 'Saving...';
-                      return 'Synced';
-                    };
-
-                    const tooltip = () => {
-                      if (!autoEnabled()) {
-                        return 'Manual Drive sync (right-click for account)';
-                      }
-                      if (syncErr()) return syncErr()!;
-                      if (!online()) return 'Offline — edits saved locally';
-                      if (!hasToken()) {
-                        return dirty()
-                          ? 'Session expired — tap to sign in and sync pending changes'
-                          : 'Tap to reconnect Google Drive (right-click for account)';
-                      }
-                      if (dirty()) return 'Pending sync — tap to sync immediately';
-                      const ts = store.drive.lastSyncedAt();
-                      return ts
-                        ? `Last synced ${new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · Click to sync now, right-click for account`
-                        : 'Up to date · Click to sync now, right-click for account';
-                    };
-
-                    return (
-                      <button
-                        type="button"
-                        onClick={() => void store.drive.startDriveSync()}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          store.auth.setAccountModalOpen(true);
-                        }}
-                        disabled={busy()}
-                        title={tooltip()}
-                        class={buttonClass()}
-                      >
-                        <Show
-                          when={autoEnabled() && !busy() && !online()}
-                          fallback={
-                            <Show
-                              when={
-                                autoEnabled() &&
-                                !busy() &&
-                                online() &&
-                                hasToken() &&
-                                !dirty() &&
-                                !syncErr()
-                              }
-                              fallback={
-                                <CloudSyncIcon
-                                  class={`h-3.5 w-3.5 ${busy() ? 'animate-pulse' : ''}`}
-                                />
-                              }
-                            >
-                              <CheckIcon class="h-3.5 w-3.5 text-accent-soft" />
-                            </Show>
-                          }
-                        >
-                          <WifiOffIcon class="h-3.5 w-3.5 text-warning-soft" />
-                        </Show>
-                        <span>{label()}</span>
-                      </button>
-                    );
-                  })()}
+                  <DriveSyncButton
+                    autoEnabled={store.drive.autoSyncEnabled()}
+                    busy={store.drive.syncBusy()}
+                    online={store.drive.isOnline()}
+                    hasToken={store.auth.hasGoogleToken()}
+                    dirty={store.drive.dirty()}
+                    syncError={store.drive.lastSyncError()}
+                    lastSyncedAt={store.drive.lastSyncedAt()}
+                    onSync={() => void store.drive.startDriveSync()}
+                    onOpenAccount={() => store.auth.setAccountModalOpen(true)}
+                  />
                 </Show>
               </div>
             </div>
@@ -411,10 +343,11 @@ export default function App(): JSX.Element {
               <Switch>
                 <Match when={store.filters.activeTab() === 'today'}>
                   <TodayView
-                    snapshot={store.domain.snapshot()}
                     todayDay={store.filters.todayDay()}
                     goalsExpanded={store.filters.todayGoalsExpanded()}
                     todayData={store.views.todayData()}
+                    sortMode={store.filters.todayHabitsSortMode()}
+                    onChangeSortMode={(s) => store.filters.setTodayHabitsSortMode(s)}
                     onToggleGoalsExpanded={() => store.filters.toggleTodayGoalsExpanded()}
                     onToggleCheckin={(hId, d, next) => store.domain.toggleCheckin(hId, d, next)}
                     onSetCheckinValue={(hId, d, val) => store.domain.setCheckinValue(hId, d, val)}
@@ -433,9 +366,10 @@ export default function App(): JSX.Element {
                 </Match>
                 <Match when={store.filters.activeTab() === 'habits'}>
                   <HabitsView
-                    snapshot={store.domain.snapshot()}
                     todayDay={store.filters.todayDay()}
                     habitsData={store.views.habitsData()}
+                    sortMode={store.filters.habitsSortMode()}
+                    onChangeSortMode={(s) => store.filters.setHabitsSortMode(s)}
                     onCreateHabit={() => store.ui.openCreateHabit()}
                     onEditHabit={(h) => store.ui.openEditHabit(h)}
                     onToggleArchive={(h) => store.domain.toggleArchiveHabit(h)}
@@ -443,7 +377,6 @@ export default function App(): JSX.Element {
                 </Match>
                 <Match when={store.filters.activeTab() === 'tasks'}>
                   <TasksView
-                    snapshot={store.domain.snapshot()}
                     todayDay={store.filters.todayDay()}
                     statusFilter={store.filters.tasksStatusFilter()}
                     tasksData={store.views.tasksData()}
@@ -460,34 +393,42 @@ export default function App(): JSX.Element {
                   />
                 </Match>
                 <Match when={store.filters.activeTab() === 'history'}>
-                  <HistoryView
-                    snapshot={store.domain.snapshot()}
-                    todayDay={store.filters.todayDay()}
-                    timeZone={store.filters.timeZone()}
-                    subTab={store.filters.historySubTab()}
-                    onSelectSubTab={(tab) => store.filters.setHistorySubTab(tab)}
-                    habitFilter={store.filters.historyHabitFilter()}
-                    onChangeHabitFilter={(f) => store.filters.setHistoryHabitFilter(f)}
-                    rangePreset={store.filters.historyRangePreset()}
-                    customStartDay={store.filters.historyCustomStartDay()}
-                    customEndDay={store.filters.historyCustomEndDay()}
-                    onSelectRangePreset={(p) => store.filters.setHistoryRangePreset(p)}
-                    onSelectCustomRange={(s, e) => store.filters.setHistoryCustomRange(s, e)}
-                    onChangeTimeZone={(tz) => store.filters.setTimeZone(tz)}
-                    advancedHeatmapMode={store.filters.advancedHeatmapMode()}
-                    onChangeAdvancedHeatmapMode={(m) => store.filters.setAdvancedHeatmapMode(m)}
-                    advancedNotesFilter={store.filters.advancedNotesFilter()}
-                    onChangeAdvancedNotesFilter={(f) => store.filters.setAdvancedNotesFilter(f)}
-                    analyticsSummary={store.views.historySummary()}
-                    chartsReport={store.views.chartsReport()}
-                    advancedReport={store.views.advancedReport()}
-                    onToggleCheckin={(hId, d, next) => store.domain.toggleCheckin(hId, d, next)}
-                    onSetCheckinValue={(hId, d, val) => store.domain.setCheckinValue(hId, d, val)}
-                    onIncrementCheckinValue={(hId, d, delta) =>
-                      store.domain.incrementCheckinValue(hId, d, delta)
+                  <Suspense
+                    fallback={
+                      <div class="rounded-2xl border border-white/[0.08] bg-surface p-12 text-center text-sm text-ink-subtle">
+                        Loading progress &amp; analytics...
+                      </div>
                     }
-                    onSaveNote={(hId, d, txt) => store.domain.saveNote(hId, d, txt)}
-                  />
+                  >
+                    <HistoryView
+                      snapshot={store.domain.snapshot()}
+                      todayDay={store.filters.todayDay()}
+                      timeZone={store.filters.timeZone()}
+                      subTab={store.filters.historySubTab()}
+                      onSelectSubTab={(tab) => store.filters.setHistorySubTab(tab)}
+                      habitFilter={store.filters.historyHabitFilter()}
+                      onChangeHabitFilter={(f) => store.filters.setHistoryHabitFilter(f)}
+                      rangePreset={store.filters.historyRangePreset()}
+                      customStartDay={store.filters.historyCustomStartDay()}
+                      customEndDay={store.filters.historyCustomEndDay()}
+                      onSelectRangePreset={(p) => store.filters.setHistoryRangePreset(p)}
+                      onSelectCustomRange={(s, e) => store.filters.setHistoryCustomRange(s, e)}
+                      onChangeTimeZone={(tz) => store.filters.setTimeZone(tz)}
+                      advancedHeatmapMode={store.filters.advancedHeatmapMode()}
+                      onChangeAdvancedHeatmapMode={(m) => store.filters.setAdvancedHeatmapMode(m)}
+                      advancedNotesFilter={store.filters.advancedNotesFilter()}
+                      onChangeAdvancedNotesFilter={(f) => store.filters.setAdvancedNotesFilter(f)}
+                      analyticsSummary={store.views.historySummary()}
+                      chartsReport={store.views.chartsReport()}
+                      advancedReport={store.views.advancedReport()}
+                      onToggleCheckin={(hId, d, next) => store.domain.toggleCheckin(hId, d, next)}
+                      onSetCheckinValue={(hId, d, val) => store.domain.setCheckinValue(hId, d, val)}
+                      onIncrementCheckinValue={(hId, d, delta) =>
+                        store.domain.incrementCheckinValue(hId, d, delta)
+                      }
+                      onSaveNote={(hId, d, txt) => store.domain.saveNote(hId, d, txt)}
+                    />
+                  </Suspense>
                 </Match>
               </Switch>
             </Show>
@@ -515,102 +456,127 @@ export default function App(): JSX.Element {
           </nav>
 
           {/* Modals */}
-          <HabitModal
-            open={store.ui.habitModalOpen()}
-            editingHabit={store.ui.editingHabit()}
-            reminderSlots={store.reminders.activeReminderSlots()}
-            todayDay={store.filters.todayDay()}
-            onClose={() => store.ui.closeHabitModal()}
-            onCreateReminderSlot={(input) => store.reminders.createReminderSlot(input)}
-            onSave={handleSaveHabit}
-          />
-          <TaskModal
-            open={store.ui.taskModalOpen()}
-            mode={store.ui.taskModalMode()}
-            editingTask={store.ui.editingTask()}
-            prefill={store.ui.taskDraftPrefill()}
-            reminderSlots={store.reminders.activeReminderSlots()}
-            todayDay={store.filters.todayDay()}
-            onClose={() => store.ui.closeTaskModal()}
-            onCreateReminderSlot={(input) => store.reminders.createReminderSlot(input)}
-            onSave={handleSaveTask}
-          />
-          <SyncConfirmModal
-            pending={store.drive.pendingSync()}
-            uploading={store.drive.syncBusy()}
-            onCancel={() => store.drive.cancelPendingSync()}
-            onConfirm={() => store.drive.confirmUploadSync()}
-          />
-          <AccountModal
-            open={store.auth.accountModalOpen()}
-            mode={store.auth.mode()!}
-            hasGoogleToken={store.auth.hasGoogleToken()}
-            googleEmail={store.auth.googleEmail()}
-            autoSyncEnabled={store.drive.autoSyncEnabled()}
-            driveDirty={store.drive.dirty()}
-            driveLastSyncedAt={store.drive.lastSyncedAt()}
-            onToggleAutoSync={(enabled) => store.drive.setAutoSyncEnabled(enabled)}
-            onClose={() => store.auth.setAccountModalOpen(false)}
-            onConnectGoogle={() =>
-              store.auth.reconnectGoogle({ suppressBanner: true, throwOnError: true })
-            }
-            onSwitchToEntry={() => store.auth.switchToEntry()}
-            onExportBackup={handleExportBackup}
-            onImportBackup={handleImportBackup}
-            onOpenRevisions={() => store.drive.openDriveRevisions()}
-            onOpenReminders={() => store.calendar.openRemindersModal()}
-            onClearAllData={handleClearAllData}
-          />
-          <RemindersModal
-            open={store.calendar.remindersModalOpen()}
-            mode={store.auth.mode()!}
-            hasGoogleToken={store.auth.hasGoogleToken()}
-            googleEmail={store.auth.googleEmail()}
-            snapshot={store.domain.snapshot()}
-            todayDay={store.filters.todayDay()}
-            reminderSlots={store.reminders.activeReminderSlots()}
-            prefs={store.reminders.reminderPrefs()}
-            badgePermission={store.reminders.badgePermission()}
-            pendingToday={store.reminders.getTodayPendingSummary()}
-            trackerTimeZone={store.filters.timeZone()}
-            calendarSyncNeeded={store.calendar.isCalendarSyncNeeded()}
-            busy={store.calendar.calendarBusy()}
-            error={store.calendar.calendarError()}
-            pendingPlan={store.calendar.pendingCalendarPlan()}
-            confirmDeleteOpen={store.calendar.confirmDeleteCalendarOpen()}
-            onClose={() => store.calendar.closeRemindersModal()}
-            onToggleBadge={(enabled) => store.reminders.setBadgeEnabled(enabled)}
-            onRequestBadgePermission={() => store.reminders.requestBadgePermissionAndRefresh()}
-            onCreateSlot={(input) => store.reminders.createReminderSlot(input)}
-            onUpdateSlot={(id, patch) => store.reminders.updateReminderSlot(id, patch)}
-            onDeleteSlot={(id) => store.reminders.deleteReminderSlot(id)}
-            onToggleCalendar={(enabled) => store.reminders.setCalendarEnabled(enabled)}
-            onChangeTaskSlot={(slotId) => store.reminders.setTaskReminderSlotId(slotId)}
-            onChangeHorizon={(d) => store.reminders.setReminderHorizonDays(d)}
-            onPrepareCalendarSync={() => store.calendar.prepareCalendarSync()}
-            onConfirmCalendarSync={() => store.calendar.confirmCalendarSync()}
-            onCancelCalendarSync={() => store.calendar.cancelCalendarSync()}
-            onRequestDeleteCalendar={() => store.calendar.requestDeleteCalendar()}
-            onConfirmDeleteCalendar={() => store.calendar.confirmDeleteCalendar()}
-            onCancelDeleteCalendar={() => store.calendar.cancelDeleteCalendar()}
-          />
-          <DriveRevisionsModal
-            open={store.drive.revisionsModalOpen()}
-            loading={store.drive.revisionsLoading()}
-            error={store.drive.revisionsError()}
-            revisions={store.drive.revisions()}
-            inspectingRevisionId={store.drive.inspectingRevisionId()}
-            inspectedRevision={store.drive.inspectedRevision()}
-            restoring={store.drive.restoringRevision()}
-            onClose={() => store.drive.closeDriveRevisions()}
-            onRefresh={() => store.drive.openDriveRevisions()}
-            onInspect={(revId) => store.drive.inspectDriveRevision(revId)}
-            onRestore={(revId) => store.drive.restoreDriveRevision(revId)}
-          />
+          <Show when={store.ui.habitModalOpen()}>
+            <Suspense>
+              <HabitModal
+                open={store.ui.habitModalOpen()}
+                editingHabit={store.ui.editingHabit()}
+                reminderSlots={store.reminders.activeReminderSlots()}
+                todayDay={store.filters.todayDay()}
+                onClose={() => store.ui.closeHabitModal()}
+                onCreateReminderSlot={(input) => store.reminders.createReminderSlot(input)}
+                onSave={handleSaveHabit}
+              />
+            </Suspense>
+          </Show>
+          <Show when={store.ui.taskModalOpen()}>
+            <Suspense>
+              <TaskModal
+                open={store.ui.taskModalOpen()}
+                mode={store.ui.taskModalMode()}
+                editingTask={store.ui.editingTask()}
+                prefill={store.ui.taskDraftPrefill()}
+                reminderSlots={store.reminders.activeReminderSlots()}
+                todayDay={store.filters.todayDay()}
+                onClose={() => store.ui.closeTaskModal()}
+                onCreateReminderSlot={(input) => store.reminders.createReminderSlot(input)}
+                onSave={handleSaveTask}
+              />
+            </Suspense>
+          </Show>
+          <Show when={store.drive.pendingSync() !== null}>
+            <Suspense>
+              <SyncConfirmModal
+                pending={store.drive.pendingSync()}
+                uploading={store.drive.syncBusy()}
+                onCancel={() => store.drive.cancelPendingSync()}
+                onConfirm={() => store.drive.confirmUploadSync()}
+              />
+            </Suspense>
+          </Show>
+          <Show when={store.auth.accountModalOpen()}>
+            <Suspense>
+              <AccountModal
+                open={store.auth.accountModalOpen()}
+                mode={store.auth.mode()!}
+                hasGoogleToken={store.auth.hasGoogleToken()}
+                googleEmail={store.auth.googleEmail()}
+                autoSyncEnabled={store.drive.autoSyncEnabled()}
+                driveDirty={store.drive.dirty()}
+                driveLastSyncedAt={store.drive.lastSyncedAt()}
+                onToggleAutoSync={(enabled) => store.drive.setAutoSyncEnabled(enabled)}
+                onClose={() => store.auth.setAccountModalOpen(false)}
+                onConnectGoogle={() =>
+                  store.auth.reconnectGoogle({ suppressBanner: true, throwOnError: true })
+                }
+                onSwitchToEntry={() => store.auth.switchToEntry()}
+                onExportBackup={handleExportBackup}
+                onImportBackup={handleImportBackup}
+                onOpenRevisions={() => store.drive.openDriveRevisions()}
+                onOpenReminders={() => store.calendar.openRemindersModal()}
+                onClearAllData={handleClearAllData}
+              />
+            </Suspense>
+          </Show>
+          <Show when={store.calendar.remindersModalOpen()}>
+            <Suspense>
+              <RemindersModal
+                open={store.calendar.remindersModalOpen()}
+                mode={store.auth.mode()!}
+                hasGoogleToken={store.auth.hasGoogleToken()}
+                googleEmail={store.auth.googleEmail()}
+                snapshot={store.domain.snapshot()}
+                todayDay={store.filters.todayDay()}
+                reminderSlots={store.reminders.activeReminderSlots()}
+                prefs={store.reminders.reminderPrefs()}
+                badgePermission={store.reminders.badgePermission()}
+                pendingToday={store.reminders.getTodayPendingSummary()}
+                trackerTimeZone={store.filters.timeZone()}
+                calendarSyncNeeded={store.calendar.isCalendarSyncNeeded()}
+                busy={store.calendar.calendarBusy()}
+                error={store.calendar.calendarError()}
+                pendingPlan={store.calendar.pendingCalendarPlan()}
+                confirmDeleteOpen={store.calendar.confirmDeleteCalendarOpen()}
+                onClose={() => store.calendar.closeRemindersModal()}
+                onToggleBadge={(enabled) => store.reminders.setBadgeEnabled(enabled)}
+                onRequestBadgePermission={() => store.reminders.requestBadgePermissionAndRefresh()}
+                onCreateSlot={(input) => store.reminders.createReminderSlot(input)}
+                onUpdateSlot={(id, patch) => store.reminders.updateReminderSlot(id, patch)}
+                onDeleteSlot={(id) => store.reminders.deleteReminderSlot(id)}
+                onToggleCalendar={(enabled) => store.reminders.setCalendarEnabled(enabled)}
+                onChangeHorizon={(d) => store.reminders.setReminderHorizonDays(d)}
+                onPrepareCalendarSync={() => store.calendar.prepareCalendarSync()}
+                onConfirmCalendarSync={() => store.calendar.confirmCalendarSync()}
+                onCancelCalendarSync={() => store.calendar.cancelCalendarSync()}
+                onRequestDeleteCalendar={() => store.calendar.requestDeleteCalendar()}
+                onConfirmDeleteCalendar={() => store.calendar.confirmDeleteCalendar()}
+                onCancelDeleteCalendar={() => store.calendar.cancelDeleteCalendar()}
+              />
+            </Suspense>
+          </Show>
+          <Show when={store.drive.revisionsModalOpen()}>
+            <Suspense>
+              <DriveRevisionsModal
+                open={store.drive.revisionsModalOpen()}
+                loading={store.drive.revisionsLoading()}
+                error={store.drive.revisionsError()}
+                revisions={store.drive.revisions()}
+                inspectingRevisionId={store.drive.inspectingRevisionId()}
+                inspectedRevision={store.drive.inspectedRevision()}
+                restoring={store.drive.restoringRevision()}
+                onClose={() => store.drive.closeDriveRevisions()}
+                onRefresh={() => store.drive.openDriveRevisions()}
+                onInspect={(revId) => store.drive.inspectDriveRevision(revId)}
+                onRestore={(revId) => store.drive.restoreDriveRevision(revId)}
+              />
+            </Suspense>
+          </Show>
         </div>
       </Show>
       <Show when={profilerOpen()}>
-        <ProfilerOverlay onClose={() => setProfilerOpen(false)} />
+        <Suspense>
+          <ProfilerOverlay onClose={() => setProfilerOpen(false)} />
+        </Suspense>
       </Show>
     </Show>
   );

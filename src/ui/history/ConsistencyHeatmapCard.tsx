@@ -1,7 +1,7 @@
 import { For, JSX, Show, createMemo, createSignal } from 'solid-js';
 import { Habit, HabitNote } from '../../types/domain';
 import { CivilCalendar } from '../../utils/civil-calendar';
-import { DateRangeResolver } from '../../utils/date-range';
+import { formatDateRangeLabel } from '../../utils/date-range';
 import { CalendarIcon } from '../Icons';
 import { heatmapSquareClass } from './heatmap-styles';
 import { HeatmapDataView, HeatmapDayCell } from './types';
@@ -92,10 +92,7 @@ export function ConsistencyHeatmapCard(props: ConsistencyHeatmapCardProps): JSX.
             </span>{' '}
             check-ins ·{' '}
             <span class="font-mono tabular-nums">
-              {DateRangeResolver.formatRangeLabel(
-                props.heatmapData.clampedStart,
-                props.heatmapData.effectiveEnd
-              )}
+              {formatDateRangeLabel(props.heatmapData.clampedStart, props.heatmapData.effectiveEnd)}
             </span>
             {props.heatmapData.isCapped ? ' (last 2 years shown)' : ''}
           </p>

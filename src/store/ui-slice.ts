@@ -1,16 +1,9 @@
 import { Accessor, Setter, createSignal } from 'solid-js';
 import { Habit, Task } from '../types/domain';
-import { TodayBoard } from '../utils/today-board';
+import type { TaskDraftPrefill, TaskModalMode } from '../types/views';
+import { suggestNextOccurrenceDueDay } from '../utils/today-board';
 
-export type TaskModalMode = 'create' | 'edit' | 'next';
-
-export interface TaskDraftPrefill {
-  title: string;
-  note: string;
-  dueDay: number | null;
-  repeatable: boolean;
-  reminderSlotIds?: string[];
-}
+export type { TaskDraftPrefill, TaskModalMode };
 
 export interface StatusBanner {
   kind: 'success' | 'error';
@@ -108,7 +101,7 @@ export function createUiSlice(deps: UiSliceDeps): UiSlice {
     setTaskDraftPrefill({
       title: completedTask.title,
       note: completedTask.note,
-      dueDay: TodayBoard.suggestNextOccurrenceDueDay(completedTask, todayDay),
+      dueDay: suggestNextOccurrenceDueDay(completedTask, todayDay),
       repeatable: true,
       ...(inheritedSlots.length > 0 ? { reminderSlotIds: inheritedSlots } : {}),
     });

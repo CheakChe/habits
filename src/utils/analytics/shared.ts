@@ -1,7 +1,7 @@
 import { Task, TaskStatus } from '../../types/domain';
 import { CivilCalendar } from '../civil-calendar';
 import { DayCellTone } from '../date-range';
-import { HabitSchedule } from '../habit-schedule';
+import { formatHabitNumericValue } from '../habit-schedule';
 
 export function resolveTaskStatus(task: Task): TaskStatus {
   if (
@@ -66,7 +66,7 @@ export function describeScheduleVersion(
         : `${CivilCalendar.countScheduledDays(weekdays)}d/wk`;
   if (dailyTarget !== null) {
     const u = unit ? ` ${unit}` : '';
-    return `${freq} · ${HabitSchedule.formatNumericValue(dailyTarget)}${u}`;
+    return `${freq} · ${formatHabitNumericValue(dailyTarget)}${u}`;
   }
   return freq;
 }

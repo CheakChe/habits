@@ -1,9 +1,10 @@
 import { For, JSX, Show, createEffect, createSignal, untrack } from 'solid-js';
-import { ReminderSlot, Task, TaskStatus, normalizeReminderSlotIds } from '../../types/domain';
-import { TodayBoard } from '../../utils/today-board';
+import { ReminderSlot, Task, TaskStatus } from '../../types/domain';
+import { normalizeReminderSlotIds } from '../../utils/domain-normalizers';
+import { getTaskStatus } from '../../utils/today-board';
 import { ArchiveIcon, CheckIcon, CloseIcon, RepeatIcon } from '../Icons';
 import { DatePicker } from '../controls/DatePicker';
-import { TaskDraftPrefill, TaskModalMode } from '../../store/ui-slice';
+import type { TaskDraftPrefill, TaskModalMode } from '../../types/views';
 import { ModalHeader, ModalShell } from './ModalShell';
 import { ReminderSlotSelector } from './ReminderSlotSelector';
 
@@ -77,7 +78,7 @@ export function TaskModal(props: TaskModalProps): JSX.Element {
       setSelectedSlotIds(
         normalizeReminderSlotIds(task.reminderSlotIds).filter((id) => activeIds.has(id))
       );
-      setStatus(TodayBoard.getStatus(task));
+      setStatus(getTaskStatus(task));
     } else if (props.prefill) {
       setTitle(props.prefill.title);
       setNote(props.prefill.note);
@@ -259,8 +260,8 @@ export function TaskModal(props: TaskModalProps): JSX.Element {
             <ReminderSlotSelector
               idPrefix="task"
               groupLabel="Task reminder slots"
-              emptyText="No reminder slots created yet. Tasks follow the default task reminder slot unless a slot is assigned."
-              unselectedHint="No specific slot assigned (uses default task slot if enabled)."
+              emptyText="No reminder slots created yet. Tasks have no reminders by default unless a slot is assigned."
+              unselectedHint="No reminder assigned (default). Select one or more slots to receive reminders."
               open={props.open}
               reminderSlots={availableSlots()}
               selectedSlotIds={selectedSlotIds()}

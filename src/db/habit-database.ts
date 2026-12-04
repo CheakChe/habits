@@ -10,23 +10,35 @@ import {
   Task,
   TaskStatus,
   TrackerSettings,
-  compareByCreatedAtAndId,
-  compareByHabitIdAndDay,
-  generateEntityUuid,
+} from '../types/domain';
+import { CivilCalendar } from '../utils/civil-calendar';
+import {
   hasMeaningfulTrackerSettings,
   normalizeCheckinValue,
   normalizeDailyTarget,
-  normalizeHabitAppearance,
   normalizeHabitUnit,
   normalizeReminderSlotIds,
   normalizeReminderSlotLabel,
   normalizeReminderSlotTime,
   normalizeTrackerSettings,
   normalizeWeeklyTarget,
-} from '../types/domain';
-import { CivilCalendar } from '../utils/civil-calendar';
-import { HabitSchedule } from '../utils/habit-schedule';
-import { RuntimeProfiler } from '../utils/profiler';
+} from '../utils/domain-normalizers';
+import {
+  compareByCreatedAtAndId,
+  compareByHabitIdAndDay,
+  generateEntityUuid,
+} from '../utils/entity-helpers';
+import { normalizeHabitAppearance } from '../utils/habit-appearance';
+import { applyHabitScheduleEdit } from '../utils/habit-schedule';
+import { isProfilerEnabled, recordProfilerMetric } from '../utils/profiler';
+import { ensureHabitDatabaseSchema, promisifyIdbRequest, promisifyIdbTx } from './idb-helpers';
+import {
+  normalizeCheckinRecord,
+  normalizeHabitRecord,
+  normalizeReminderSlotRecord,
+  normalizeTaskRecord,
+  normalizeTaskStatus,
+} from './record-normalizers';
 
 const DB_NAME = 'habits_tracker_db';
 const DB_VERSION = 5;
@@ -94,109 +106,6 @@ export interface DeleteReminderSlotResult {
   deletedSlot: ReminderSlot | null;
   updatedHabits: Habit[];
   updatedTasks: Task[];
-  updatedSettings: TrackerSettings | null;
-}
-
-function normalizeHabitRecord(habit: Habit): Habit {
-  const norm = HabitSchedule.normalizeHistory(
-    habit.startDay,
-    habit.weekdays,
-    habit.weeklyTarget,
-    habit.scheduleHistory,
-    habit.dailyTarget
-  );
-  const appearance = normalizeHabitAppearance(habit.color, habit.badge);
-  const {
-    scheduleHistory: _ignored,
-    dailyTarget: _ignoredDt,
-    unit: _ignoredUnit,
-    reminderSlotIds: _ignoredSlots,
-    badge: _ignoredBadge,
-    ...rest
-  } = habit;
-  const cleaned: Habit = {
-    ...rest,
-    color: appearance.color,
-    weekdays: norm.weekdays,
-    weeklyTarget: norm.weeklyTarget,
-  };
-  if (appearance.badge) {
-    cleaned.badge = appearance.badge;
-  }
-  if (norm.dailyTarget !== null) {
-    cleaned.dailyTarget = norm.dailyTarget;
-  }
-  const hasAnyTarget =
-    norm.dailyTarget !== null ||
-    (norm.scheduleHistory?.some((entry) => normalizeDailyTarget(entry.dailyTarget) !== null) ??
-      false);
-  const cleanUnit = normalizeHabitUnit(habit.unit);
-  if (hasAnyTarget && cleanUnit !== null) {
-    cleaned.unit = cleanUnit;
-  }
-  if (norm.scheduleHistory && norm.scheduleHistory.length > 1) {
-    cleaned.scheduleHistory = norm.scheduleHistory;
-  }
-  const cleanSlotIds = normalizeReminderSlotIds(habit.reminderSlotIds);
-  if (cleanSlotIds.length > 0) {
-    cleaned.reminderSlotIds = cleanSlotIds;
-  }
-  return cleaned;
-}
-
-function normalizeReminderSlotRecord(slot: ReminderSlot): ReminderSlot {
-  return {
-    id: slot.id.trim(),
-    label: normalizeReminderSlotLabel(slot.label),
-    time: normalizeReminderSlotTime(slot.time),
-    createdAt: slot.createdAt,
-    updatedAt: slot.updatedAt,
-    deletedAt: slot.deletedAt ?? null,
-  };
-}
-
-function normalizeCheckinRecord(checkin: HabitCheckin): HabitCheckin {
-  const cleanValue = normalizeCheckinValue(checkin.value);
-  const { value: _ignored, ...rest } = checkin;
-  return cleanValue !== undefined ? { ...rest, value: cleanValue } : rest;
-}
-
-function normalizeTaskStatus(task: Pick<Task, 'done'> & { status?: TaskStatus }): TaskStatus {
-  if (
-    task.status === 'open' ||
-    task.status === 'done' ||
-    task.status === 'not_done' ||
-    task.status === 'archived'
-  ) {
-    return task.status;
-  }
-  return task.done ? 'done' : 'open';
-}
-
-function normalizeTaskRecord(task: Task): Task {
-  const status = normalizeTaskStatus(task);
-  const done = status === 'done';
-  const cleanSlotIds = normalizeReminderSlotIds(task.reminderSlotIds);
-  const { reminderSlotIds: _ignoredSlotIds, ...rest } = task;
-  const cleaned: Task = {
-    ...rest,
-    done,
-    status,
-    completedDay:
-      task.completedDay !== undefined
-        ? done
-          ? task.completedDay
-          : null
-        : done
-          ? CivilCalendar.fromTimestamp(task.updatedAt)
-          : null,
-    repeatable: Boolean(task.repeatable),
-    deletedAt: task.deletedAt ?? null,
-  };
-  if (cleanSlotIds.length > 0) {
-    cleaned.reminderSlotIds = cleanSlotIds;
-  }
-  return cleaned;
 }
 
 export class HabitDatabase {
@@ -211,39 +120,7 @@ export class HabitDatabase {
       const request = indexedDB.open(DB_NAME, DB_VERSION);
 
       request.onupgradeneeded = () => {
-        const db = request.result;
-
-        if (!db.objectStoreNames.contains('habits')) {
-          db.createObjectStore('habits', { keyPath: 'id' });
-        }
-
-        if (!db.objectStoreNames.contains('checkins')) {
-          const checkins = db.createObjectStore('checkins', {
-            keyPath: ['habitId', 'dayIndex'],
-          });
-          checkins.createIndex('by_habit', 'habitId', { unique: false });
-          checkins.createIndex('by_day', 'dayIndex', { unique: false });
-        }
-
-        if (!db.objectStoreNames.contains('notes')) {
-          const notes = db.createObjectStore('notes', {
-            keyPath: ['habitId', 'dayIndex'],
-          });
-          notes.createIndex('by_habit', 'habitId', { unique: false });
-          notes.createIndex('by_day', 'dayIndex', { unique: false });
-        }
-
-        if (!db.objectStoreNames.contains('tasks')) {
-          db.createObjectStore('tasks', { keyPath: 'id' });
-        }
-
-        if (!db.objectStoreNames.contains('reminderSlots')) {
-          db.createObjectStore('reminderSlots', { keyPath: 'id' });
-        }
-
-        if (!db.objectStoreNames.contains('settings')) {
-          db.createObjectStore('settings', { keyPath: 'id' });
-        }
+        ensureHabitDatabaseSchema(request.result);
       };
 
       request.onsuccess = () => {
@@ -259,23 +136,8 @@ export class HabitDatabase {
     return this.dbPromise;
   }
 
-  private promisifyRequest<T>(request: IDBRequest): Promise<T> {
-    return new Promise<T>((resolve, reject) => {
-      request.onsuccess = () => resolve(request.result as T);
-      request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed'));
-    });
-  }
-
-  private promisifyTx(tx: IDBTransaction): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
-      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
-    });
-  }
-
   public async getAllSnapshot(): Promise<DomainSnapshot> {
-    const startMs = RuntimeProfiler.enabled ? performance.now() : 0;
+    const startMs = isProfilerEnabled() ? performance.now() : 0;
     const db = await this.open();
     const tx = db.transaction(
       ['habits', 'checkins', 'notes', 'tasks', 'reminderSlots', 'settings'],
@@ -283,12 +145,12 @@ export class HabitDatabase {
     );
 
     const [habits, checkins, notes, tasks, reminderSlots, rawSettings] = await Promise.all([
-      this.promisifyRequest<Habit[]>(tx.objectStore('habits').getAll()),
-      this.promisifyRequest<HabitCheckin[]>(tx.objectStore('checkins').getAll()),
-      this.promisifyRequest<HabitNote[]>(tx.objectStore('notes').getAll()),
-      this.promisifyRequest<Task[]>(tx.objectStore('tasks').getAll()),
-      this.promisifyRequest<ReminderSlot[]>(tx.objectStore('reminderSlots').getAll()),
-      this.promisifyRequest<StoredSettingsRecord | undefined>(
+      promisifyIdbRequest<Habit[]>(tx.objectStore('habits').getAll()),
+      promisifyIdbRequest<HabitCheckin[]>(tx.objectStore('checkins').getAll()),
+      promisifyIdbRequest<HabitNote[]>(tx.objectStore('notes').getAll()),
+      promisifyIdbRequest<Task[]>(tx.objectStore('tasks').getAll()),
+      promisifyIdbRequest<ReminderSlot[]>(tx.objectStore('reminderSlots').getAll()),
+      promisifyIdbRequest<StoredSettingsRecord | undefined>(
         tx.objectStore('settings').get(SETTINGS_RECORD_ID)
       ),
     ]);
@@ -310,8 +172,8 @@ export class HabitDatabase {
       ...(sortedSlots.length > 0 ? { reminderSlots: sortedSlots } : {}),
       ...(settings ? { settings } : {}),
     };
-    if (RuntimeProfiler.enabled) {
-      RuntimeProfiler.record('db.getAllSnapshot', performance.now() - startMs);
+    if (isProfilerEnabled()) {
+      recordProfilerMetric('db.getAllSnapshot', performance.now() - startMs);
     }
     return result;
   }
@@ -319,7 +181,7 @@ export class HabitDatabase {
   public async getSettings(): Promise<TrackerSettings | null> {
     const db = await this.open();
     const tx = db.transaction('settings', 'readonly');
-    const raw = await this.promisifyRequest<StoredSettingsRecord | undefined>(
+    const raw = await promisifyIdbRequest<StoredSettingsRecord | undefined>(
       tx.objectStore('settings').get(SETTINGS_RECORD_ID)
     );
     return raw ? normalizeTrackerSettings(raw) : null;
@@ -331,14 +193,14 @@ export class HabitDatabase {
     const db = await this.open();
     const tx = db.transaction('settings', 'readwrite');
     const store = tx.objectStore('settings');
-    const existing = await this.promisifyRequest<StoredSettingsRecord | undefined>(
+    const existing = await promisifyIdbRequest<StoredSettingsRecord | undefined>(
       store.get(SETTINGS_RECORD_ID)
     );
     const current = existing ? normalizeTrackerSettings(existing) : { ...DEFAULT_TRACKER_SETTINGS };
     const patch = mutator(current);
     const next = normalizeTrackerSettings({ ...current, ...patch });
     store.put({ id: SETTINGS_RECORD_ID, ...next });
-    await this.promisifyTx(tx);
+    await promisifyIdbTx(tx);
     return next;
   }
 
@@ -391,7 +253,7 @@ export class HabitDatabase {
       });
     }
 
-    await this.promisifyTx(tx);
+    await promisifyIdbTx(tx);
   }
 
   public async deleteAllData(): Promise<void> {
@@ -455,7 +317,7 @@ export class HabitDatabase {
       ...(cleanSlotIds.length > 0 ? { reminderSlotIds: cleanSlotIds } : {}),
     };
     store.add(record);
-    await this.promisifyTx(tx);
+    await promisifyIdbTx(tx);
     return record;
   }
 
@@ -463,7 +325,7 @@ export class HabitDatabase {
     const db = await this.open();
     const tx = db.transaction('habits', 'readwrite');
     const store = tx.objectStore('habits');
-    const rawExisting = await this.promisifyRequest<Habit | undefined>(store.get(id));
+    const rawExisting = await promisifyIdbRequest<Habit | undefined>(store.get(id));
     if (!rawExisting) {
       throw new Error(`Habit ${id} not found`);
     }
@@ -480,7 +342,7 @@ export class HabitDatabase {
         ? normalizeDailyTarget(patch.dailyTarget)
         : normalizeDailyTarget(existing.dailyTarget);
 
-    const scheduleResult = HabitSchedule.applyEdit({
+    const scheduleResult = applyHabitScheduleEdit({
       existing,
       nextWeekdays: rawNextWd,
       nextWeeklyTarget: rawNextWt,
@@ -546,7 +408,7 @@ export class HabitDatabase {
       updated.reminderSlotIds = resolvedSlotIds;
     }
     store.put(updated);
-    await this.promisifyTx(tx);
+    await promisifyIdbTx(tx);
     return updated;
   }
 
@@ -554,7 +416,7 @@ export class HabitDatabase {
     const db = await this.open();
     const tx = db.transaction('habits', 'readwrite');
     const store = tx.objectStore('habits');
-    const existing = await this.promisifyRequest<Habit | undefined>(store.get(id));
+    const existing = await promisifyIdbRequest<Habit | undefined>(store.get(id));
     if (!existing) {
       throw new Error(`Habit ${id} not found`);
     }
@@ -565,7 +427,7 @@ export class HabitDatabase {
       updatedAt: now,
     };
     store.put(updated);
-    await this.promisifyTx(tx);
+    await promisifyIdbTx(tx);
     return updated;
   }
 
@@ -578,7 +440,7 @@ export class HabitDatabase {
     const db = await this.open();
     const tx = db.transaction('checkins', 'readwrite');
     const store = tx.objectStore('checkins');
-    const existing = await this.promisifyRequest<HabitCheckin | undefined>(
+    const existing = await promisifyIdbRequest<HabitCheckin | undefined>(
       store.get([habitId, dayIndex])
     );
     const cleanValue = normalizeCheckinValue(value);
@@ -590,7 +452,7 @@ export class HabitDatabase {
       updatedAt: this.nextTimestamp(existing?.updatedAt),
     };
     store.put(record);
-    await this.promisifyTx(tx);
+    await promisifyIdbTx(tx);
     return record;
   }
 
@@ -598,7 +460,7 @@ export class HabitDatabase {
     const db = await this.open();
     const tx = db.transaction('notes', 'readwrite');
     const store = tx.objectStore('notes');
-    const existing = await this.promisifyRequest<HabitNote | undefined>(
+    const existing = await promisifyIdbRequest<HabitNote | undefined>(
       store.get([habitId, dayIndex])
     );
     const record: HabitNote = {
@@ -608,7 +470,7 @@ export class HabitDatabase {
       updatedAt: this.nextTimestamp(existing?.updatedAt),
     };
     store.put(record);
-    await this.promisifyTx(tx);
+    await promisifyIdbTx(tx);
     return record;
   }
 
@@ -633,7 +495,7 @@ export class HabitDatabase {
       updatedAt: now,
     };
     store.add(record);
-    await this.promisifyTx(tx);
+    await promisifyIdbTx(tx);
     return record;
   }
 
@@ -641,7 +503,7 @@ export class HabitDatabase {
     const db = await this.open();
     const tx = db.transaction('tasks', 'readwrite');
     const store = tx.objectStore('tasks');
-    const existing = await this.promisifyRequest<Task | undefined>(store.get(id));
+    const existing = await promisifyIdbRequest<Task | undefined>(store.get(id));
     if (!existing) {
       throw new Error(`Task ${id} not found`);
     }
@@ -696,7 +558,7 @@ export class HabitDatabase {
       updated.reminderSlotIds = resolvedSlotIds;
     }
     store.put(updated);
-    await this.promisifyTx(tx);
+    await promisifyIdbTx(tx);
     return updated;
   }
 
@@ -704,9 +566,9 @@ export class HabitDatabase {
     const db = await this.open();
     const tx = db.transaction('tasks', 'readwrite');
     const store = tx.objectStore('tasks');
-    const existing = await this.promisifyRequest<Task | undefined>(store.get(id));
+    const existing = await promisifyIdbRequest<Task | undefined>(store.get(id));
     if (!existing) {
-      await this.promisifyTx(tx);
+      await promisifyIdbTx(tx);
       return null;
     }
     const now = this.nextTimestamp(existing.updatedAt);
@@ -723,7 +585,7 @@ export class HabitDatabase {
       updatedAt: now,
     });
     store.put(deleted);
-    await this.promisifyTx(tx);
+    await promisifyIdbTx(tx);
     return deleted;
   }
 
@@ -749,7 +611,7 @@ export class HabitDatabase {
       deletedAt: null,
     };
     store.put(slot);
-    await this.promisifyTx(tx);
+    await promisifyIdbTx(tx);
     return slot;
   }
 
@@ -760,7 +622,7 @@ export class HabitDatabase {
     const db = await this.open();
     const tx = db.transaction('reminderSlots', 'readwrite');
     const store = tx.objectStore('reminderSlots');
-    const existing = await this.promisifyRequest<ReminderSlot | undefined>(store.get(id));
+    const existing = await promisifyIdbRequest<ReminderSlot | undefined>(store.get(id));
     if (!existing) {
       throw new Error(`Reminder slot ${id} not found`);
     }
@@ -777,24 +639,20 @@ export class HabitDatabase {
       updatedAt: this.nextTimestamp(existing.updatedAt),
     };
     store.put(updated);
-    await this.promisifyTx(tx);
+    await promisifyIdbTx(tx);
     return updated;
   }
 
   public async deleteReminderSlot(id: string): Promise<DeleteReminderSlotResult> {
     const db = await this.open();
-    const tx = db.transaction(['reminderSlots', 'habits', 'tasks', 'settings'], 'readwrite');
+    const tx = db.transaction(['reminderSlots', 'habits', 'tasks'], 'readwrite');
     const slotsStore = tx.objectStore('reminderSlots');
     const habitsStore = tx.objectStore('habits');
     const tasksStore = tx.objectStore('tasks');
-    const settingsStore = tx.objectStore('settings');
-    const [existingSlot, allHabits, allTasks, existingSettings] = await Promise.all([
-      this.promisifyRequest<ReminderSlot | undefined>(slotsStore.get(id)),
-      this.promisifyRequest<Habit[]>(habitsStore.getAll()),
-      this.promisifyRequest<Task[]>(tasksStore.getAll()),
-      this.promisifyRequest<StoredSettingsRecord | undefined>(
-        settingsStore.get(SETTINGS_RECORD_ID)
-      ),
+    const [existingSlot, allHabits, allTasks] = await Promise.all([
+      promisifyIdbRequest<ReminderSlot | undefined>(slotsStore.get(id)),
+      promisifyIdbRequest<Habit[]>(habitsStore.getAll()),
+      promisifyIdbRequest<Task[]>(tasksStore.getAll()),
     ]);
     const now = this.nextTimestamp(existingSlot?.updatedAt);
     let deletedSlot: ReminderSlot | null = null;
@@ -805,19 +663,6 @@ export class HabitDatabase {
         updatedAt: now,
       });
       slotsStore.put(deletedSlot);
-    }
-    let updatedSettings: TrackerSettings | null = null;
-    if (existingSettings && existingSettings.taskReminderSlotId === id) {
-      const normalizedSettings = normalizeTrackerSettings(existingSettings);
-      updatedSettings = {
-        ...normalizedSettings,
-        taskReminderSlotId: null,
-        remindersUpdatedAt: this.nextTimestamp(normalizedSettings.remindersUpdatedAt),
-      };
-      settingsStore.put({
-        id: SETTINGS_RECORD_ID,
-        ...updatedSettings,
-      });
     }
     const updatedHabits: Habit[] = [];
     for (const habit of allHabits) {
@@ -847,7 +692,7 @@ export class HabitDatabase {
         updatedTasks.push(normalized);
       }
     }
-    await this.promisifyTx(tx);
-    return { deletedSlot, updatedHabits, updatedTasks, updatedSettings };
+    await promisifyIdbTx(tx);
+    return { deletedSlot, updatedHabits, updatedTasks };
   }
 }

@@ -2,12 +2,21 @@ import { Accessor, Setter, createSignal, untrack } from 'solid-js';
 import { SessionManager } from '../auth/session-manager';
 import { HabitDatabase } from '../db/habit-database';
 import { ConcurrentSyncError, DriveSyncService } from '../sync/drive-sync-service';
-import { DomainSnapshot, SessionMode, hasMeaningfulTrackerSettings } from '../types/domain';
+import { DomainSnapshot, SessionMode } from '../types/domain';
 import {
   DriveRevisionInspectResult,
   DriveRevisionMeta,
   SyncPreparationResult,
 } from '../types/sync';
+import { createDriveRevisionsSlice } from './drive-revisions-slice';
+import { createDriveSyncLifecycle, readNavigatorOnline } from './drive-sync-lifecycle';
+import {
+  MAX_SYNC_RACE_RETRIES,
+  PendingSyncState,
+  applySnapshotReplacement,
+  isSnapshotEmpty,
+  prepareAndApplyLocalMerge,
+} from './drive-sync-merge';
 import { PreferencesStorage } from './preferences-store';
 import { StatusBanner } from './ui-slice';
 
@@ -67,25 +76,7 @@ export interface DriveSyncSlice {
   restoreDriveRevision: (revisionId: string) => Promise<void>;
 }
 
-const MAX_SYNC_RACE_RETRIES = 4;
-const AUTO_SYNC_DEBOUNCE_MS = 3500;
-const VISIBILITY_CHECK_THROTTLE_MS = 60_000;
 const REVISION_PRUNE_INTERVAL_MS = 10 * 60_000;
-
-function isSnapshotEmpty(snapshot: DomainSnapshot): boolean {
-  return (
-    snapshot.habits.length === 0 &&
-    snapshot.checkins.length === 0 &&
-    snapshot.notes.length === 0 &&
-    snapshot.tasks.length === 0 &&
-    (snapshot.reminderSlots?.length ?? 0) === 0 &&
-    (!snapshot.settings || !hasMeaningfulTrackerSettings(snapshot.settings))
-  );
-}
-
-function readNavigatorOnline(): boolean {
-  return typeof navigator === 'undefined' || navigator.onLine !== false;
-}
 
 export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
   const initialLocal = PreferencesStorage.readLocalDriveSyncState();
@@ -97,11 +88,8 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
   );
   const [lastSyncError, setLastSyncError] = createSignal<string | null>(null);
   const [isOnline, setIsOnline] = createSignal(readNavigatorOnline());
+  const [pendingState, setPendingState] = createSignal<PendingSyncState | null>(null);
 
-  const [pendingState, setPendingState] = createSignal<{
-    result: SyncPreparationResult;
-    epoch: number;
-  } | null>(null);
   const pendingSync = (): SyncPreparationResult | null => pendingState()?.result ?? null;
   const setPendingSync: Setter<SyncPreparationResult | null> = (
     value:
@@ -121,23 +109,26 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
     });
     return next;
   };
-  const [revisionsModalOpen, setRevisionsModalOpen] = createSignal(false);
-  const [revisionsLoading, setRevisionsLoading] = createSignal(false);
-  const [revisionsError, setRevisionsError] = createSignal<string | null>(null);
-  const [revisionsFileId, setRevisionsFileId] = createSignal<string | null>(null);
-  const [revisions, setRevisions] = createSignal<DriveRevisionMeta[]>([]);
-  const [inspectingRevisionId, setInspectingRevisionId] = createSignal<string | null>(null);
-  const [inspectedRevision, setInspectedRevision] = createSignal<DriveRevisionInspectResult | null>(
-    null
-  );
-  const [restoringRevision, setRestoringRevision] = createSignal(false);
 
-  let debounceTimer: number | null = null;
   let inFlightSync: Promise<void> | null = null;
-  let lastBackgroundCheckAt = 0;
   let lastRevisionPruneAt = 0;
-  let listenersAttached = false;
-  let disposed = false;
+
+  const isDbReady = (): boolean => (deps.getDbReady ? deps.getDbReady() : true);
+  const readModeUntracked = (): SessionMode | null => untrack(deps.getMode);
+  const isDbReadyUntracked = (): boolean => untrack(isDbReady);
+
+  const mergeDeps = {
+    db: deps.db,
+    session: deps.session,
+    driveSync: deps.driveSync,
+    getMode: readModeUntracked,
+    reloadFromDb: deps.reloadFromDb,
+    replaceSnapshot: deps.replaceSnapshot,
+    readSnapshotWithEpoch: deps.readSnapshotWithEpoch,
+    getMutationEpoch: deps.getMutationEpoch,
+    commitSyncedSnapshotIfUnchanged: deps.commitSyncedSnapshotIfUnchanged,
+    flushPendingWrites: deps.flushPendingWrites,
+  };
 
   const persistDriveState = (
     nextAutoSync = untrack(autoSyncEnabled),
@@ -163,103 +154,6 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
     persistDriveState(untrack(autoSyncEnabled), false, timestamp);
   };
 
-  const clearDebounceTimer = (): void => {
-    if (debounceTimer !== null && typeof window !== 'undefined') {
-      window.clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
-  };
-
-  const resetUploadCache = (): void => {
-    deps.driveSync.resetUploadCache();
-    lastRevisionPruneAt = 0;
-    lastBackgroundCheckAt = 0;
-  };
-
-  const resetSyncState = (): void => {
-    clearDebounceTimer();
-    resetUploadCache();
-    setPendingState(null);
-    setLastSyncError(null);
-    setDirtySignal(false);
-    setLastSyncedAtSignal(null);
-    persistDriveState(untrack(autoSyncEnabled), false, null);
-  };
-
-  const isDbReady = (): boolean => (deps.getDbReady ? deps.getDbReady() : true);
-
-  const applySnapshotReplacement = async (next: DomainSnapshot): Promise<void> => {
-    if (deps.replaceSnapshot) {
-      await deps.replaceSnapshot(next);
-    } else {
-      await deps.db.replaceSnapshot(next);
-      await deps.reloadFromDb();
-    }
-  };
-
-  const prepareAndApplyLocalMerge = async (): Promise<{
-    result: SyncPreparationResult;
-    epoch: number;
-  }> => {
-    for (let attempt = 0; attempt <= MAX_SYNC_RACE_RETRIES; attempt += 1) {
-      let currentSnapshot: DomainSnapshot;
-      let epochBefore: number;
-      if (deps.readSnapshotWithEpoch) {
-        const read = await deps.readSnapshotWithEpoch();
-        currentSnapshot = read.snapshot;
-        epochBefore = read.epoch;
-      } else {
-        await deps.flushPendingWrites();
-        currentSnapshot = await deps.db.getAllSnapshot();
-        epochBefore = deps.getMutationEpoch?.() ?? 0;
-      }
-
-      const result = await deps.driveSync.prepareSync(
-        deps.getMode(),
-        deps.session.getAccessToken(),
-        currentSnapshot
-      );
-
-      if (result.localChanged) {
-        if (deps.commitSyncedSnapshotIfUnchanged) {
-          const committed = await deps.commitSyncedSnapshotIfUnchanged(
-            epochBefore,
-            result.mergedSnapshot
-          );
-          if (!committed) {
-            if (attempt < MAX_SYNC_RACE_RETRIES) {
-              continue;
-            }
-            throw new Error(
-              'Local changes kept occurring during Google Drive sync. Please try syncing again.'
-            );
-          }
-        } else {
-          await applySnapshotReplacement(result.mergedSnapshot);
-        }
-        return {
-          result,
-          epoch: deps.getMutationEpoch?.() ?? epochBefore,
-        };
-      }
-
-      await deps.flushPendingWrites();
-      const currentEpoch = deps.getMutationEpoch?.() ?? epochBefore;
-      if (currentEpoch !== epochBefore) {
-        if (attempt < MAX_SYNC_RACE_RETRIES) {
-          continue;
-        }
-        throw new Error(
-          'Local changes kept occurring during Google Drive sync. Please try syncing again.'
-        );
-      }
-
-      return { result, epoch: currentEpoch };
-    }
-
-    throw new Error('Google Drive sync could not converge due to concurrent local edits.');
-  };
-
   const runSerialized = (task: () => Promise<void>): Promise<void> => {
     const prev = inFlightSync ?? Promise.resolve();
     const next = prev.then(task, task).finally(() => {
@@ -271,35 +165,30 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
     return next;
   };
 
-  const scheduleDebouncedAutoSync = (): void => {
-    clearDebounceTimer();
-    if (
-      disposed ||
-      !autoSyncEnabled() ||
-      deps.getMode() !== 'google' ||
-      !isDbReady() ||
-      !deps.session.hasAccessToken() ||
-      !isOnline()
-    ) {
-      return;
-    }
-    if (typeof window === 'undefined' || typeof window.setTimeout !== 'function') {
-      return;
-    }
-    debounceTimer = window.setTimeout(() => {
-      debounceTimer = null;
-      void runAutoSync({ forceFullCheck: true });
-    }, AUTO_SYNC_DEBOUNCE_MS);
-  };
+  const canAutoSyncNow = (): boolean =>
+    untrack(autoSyncEnabled) &&
+    readModeUntracked() === 'google' &&
+    isDbReadyUntracked() &&
+    deps.session.hasAccessToken() &&
+    untrack(isOnline);
+
+  const lifecycle = createDriveSyncLifecycle({
+    canScheduleAutoSync: canAutoSyncNow,
+    isDirty: () => untrack(dirty),
+    onOnlineChange: (online) => setIsOnline(online),
+    onTriggerAutoSync: (forceFullCheck) => {
+      void runAutoSync({ forceFullCheck });
+    },
+  });
 
   const executeAutoSyncPass = async (options: {
     forceFullCheck: boolean;
     interactive: boolean;
   }): Promise<void> => {
     if (
-      disposed ||
-      deps.getMode() !== 'google' ||
-      !isDbReady() ||
+      lifecycle.isDisposed() ||
+      readModeUntracked() !== 'google' ||
+      !isDbReadyUntracked() ||
       !deps.session.hasAccessToken() ||
       !untrack(isOnline)
     ) {
@@ -313,12 +202,12 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
       if (!options.forceFullCheck && !untrack(dirty)) {
         const unchanged =
           (await deps.driveSync.isRemoteUnchanged?.(
-            deps.getMode(),
+            readModeUntracked(),
             deps.session.getAccessToken()
           )) ?? false;
         if (unchanged) {
           markSyncedClean();
-          lastBackgroundCheckAt = Date.now();
+          lifecycle.markBackgroundCheckNow();
           await deps.onAfterAutoSync?.();
           return;
         }
@@ -326,7 +215,7 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
 
       let syncedCleanly = false;
       for (let attempt = 0; attempt <= MAX_SYNC_RACE_RETRIES; attempt += 1) {
-        const prepared = await prepareAndApplyLocalMerge();
+        const prepared = await prepareAndApplyLocalMerge(mergeDeps);
 
         if (prepared.result.status === 'up-to-date') {
           const currentEpoch = deps.getMutationEpoch?.() ?? prepared.epoch;
@@ -335,7 +224,7 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
             syncedCleanly = true;
           } else {
             setDirty(true);
-            scheduleDebouncedAutoSync();
+            lifecycle.scheduleDebouncedAutoSync();
           }
           break;
         }
@@ -356,7 +245,7 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
 
         try {
           await deps.driveSync.confirmAndUpload(
-            deps.getMode(),
+            readModeUntracked(),
             deps.session.getAccessToken(),
             prepared.result,
             {
@@ -376,7 +265,7 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
             if (attempt < MAX_SYNC_RACE_RETRIES) {
               continue;
             }
-            scheduleDebouncedAutoSync();
+            lifecycle.scheduleDebouncedAutoSync();
           }
           break;
         } catch (err) {
@@ -387,21 +276,14 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
         }
       }
 
-      lastBackgroundCheckAt = Date.now();
+      lifecycle.markBackgroundCheckNow();
       if (syncedCleanly) {
         await deps.onAfterAutoSync?.();
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Google Drive sync failed.';
       const wasAuthError = deps.handleAuthError(err);
-      if (wasAuthError) {
-        setLastSyncError(null);
-        if (options.interactive) {
-          deps.onBanner({ kind: 'error', text: msg });
-        }
-        return;
-      }
-      setLastSyncError(msg);
+      setLastSyncError(wasAuthError ? null : msg);
       if (options.interactive) {
         deps.onBanner({ kind: 'error', text: msg });
       }
@@ -411,25 +293,16 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
   };
 
   const runAutoSync = (options: { forceFullCheck: boolean }): Promise<void> => {
-    if (
-      disposed ||
-      !untrack(autoSyncEnabled) ||
-      deps.getMode() !== 'google' ||
-      !isDbReady() ||
-      !deps.session.hasAccessToken() ||
-      !untrack(isOnline)
-    ) {
+    if (lifecycle.isDisposed() || !canAutoSyncNow()) {
       return Promise.resolve();
     }
-    return runSerialized(() =>
-      untrack(() =>
-        executeAutoSyncPass({ forceFullCheck: options.forceFullCheck, interactive: false })
-      )
-    );
+    return runSerialized(async () => {
+      await executeAutoSyncPass({ forceFullCheck: options.forceFullCheck, interactive: false });
+    });
   };
 
   const runManualConfirmFlow = async (): Promise<void> => {
-    if (deps.getMode() !== 'google') return;
+    if (readModeUntracked() !== 'google') return;
     if (!(await deps.ensureGoogleToken())) return;
 
     await runSerialized(async () => {
@@ -437,7 +310,7 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
       deps.onBanner(null);
 
       try {
-        const prepared = await prepareAndApplyLocalMerge();
+        const prepared = await prepareAndApplyLocalMerge(mergeDeps);
 
         if (prepared.result.status === 'up-to-date') {
           const currentEpoch = deps.getMutationEpoch?.() ?? prepared.epoch;
@@ -465,28 +338,44 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
     });
   };
 
-  const startDriveSync = async (): Promise<void> => {
-    if (deps.getMode() !== 'google') return;
+  const resetUploadCache = (): void => {
+    deps.driveSync.resetUploadCache();
+    lastRevisionPruneAt = 0;
+    lifecycle.resetBackgroundCheck();
+  };
 
-    if (!autoSyncEnabled()) {
+  const resetSyncState = (): void => {
+    lifecycle.clearDebounceTimer();
+    resetUploadCache();
+    setPendingState(null);
+    setLastSyncError(null);
+    setDirtySignal(false);
+    setLastSyncedAtSignal(null);
+    persistDriveState(untrack(autoSyncEnabled), false, null);
+  };
+
+  const startDriveSync = async (): Promise<void> => {
+    if (readModeUntracked() !== 'google') return;
+
+    if (!untrack(autoSyncEnabled)) {
       await runManualConfirmFlow();
       return;
     }
 
-    clearDebounceTimer();
+    lifecycle.clearDebounceTimer();
     if (!(await deps.ensureGoogleToken())) return;
     deps.onBanner(null);
-    await runSerialized(() =>
-      untrack(() => executeAutoSyncPass({ forceFullCheck: true, interactive: true }))
-    );
+    await runSerialized(async () => {
+      await executeAutoSyncPass({ forceFullCheck: true, interactive: true });
+    });
   };
 
   const markDirty = (): void => {
-    if (deps.getMode() !== 'google') return;
+    if (readModeUntracked() !== 'google') return;
     setDirty(true);
     setLastSyncError(null);
-    if (autoSyncEnabled()) {
-      scheduleDebouncedAutoSync();
+    if (untrack(autoSyncEnabled)) {
+      lifecycle.scheduleDebouncedAutoSync();
     }
   };
 
@@ -494,108 +383,36 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
     setAutoSyncEnabledSignal(enabled);
     persistDriveState(enabled, untrack(dirty), untrack(lastSyncedAt));
     if (!enabled) {
-      clearDebounceTimer();
+      lifecycle.clearDebounceTimer();
       return;
     }
     setPendingState(null);
-    if (deps.getMode() === 'google' && isDbReady() && deps.session.hasAccessToken() && isOnline()) {
+    if (
+      readModeUntracked() === 'google' &&
+      isDbReadyUntracked() &&
+      deps.session.hasAccessToken() &&
+      untrack(isOnline)
+    ) {
       void runAutoSync({ forceFullCheck: untrack(dirty) });
     }
   };
 
   const onDbReady = (): void => {
-    if (
-      !disposed &&
-      autoSyncEnabled() &&
-      deps.getMode() === 'google' &&
-      deps.session.hasAccessToken() &&
-      isOnline()
-    ) {
+    if (!lifecycle.isDisposed() && canAutoSyncNow()) {
       void runAutoSync({ forceFullCheck: true });
     }
   };
 
   const onAuthenticated = (): void => {
-    if (!disposed && autoSyncEnabled() && isDbReady() && isOnline()) {
-      clearDebounceTimer();
+    if (
+      !lifecycle.isDisposed() &&
+      untrack(autoSyncEnabled) &&
+      isDbReadyUntracked() &&
+      untrack(isOnline)
+    ) {
+      lifecycle.clearDebounceTimer();
       void runAutoSync({ forceFullCheck: true });
     }
-  };
-
-  const handleOnline = (): void => {
-    setIsOnline(true);
-    if (
-      !disposed &&
-      autoSyncEnabled() &&
-      deps.getMode() === 'google' &&
-      isDbReady() &&
-      deps.session.hasAccessToken()
-    ) {
-      void runAutoSync({ forceFullCheck: untrack(dirty) });
-    }
-  };
-
-  const handleOffline = (): void => {
-    setIsOnline(false);
-    clearDebounceTimer();
-  };
-
-  const handleVisibilityChange = (): void => {
-    if (typeof document === 'undefined') return;
-    if (
-      disposed ||
-      !autoSyncEnabled() ||
-      deps.getMode() !== 'google' ||
-      !isDbReady() ||
-      !deps.session.hasAccessToken() ||
-      !isOnline()
-    ) {
-      return;
-    }
-
-    if (document.visibilityState === 'hidden') {
-      if (debounceTimer !== null && untrack(dirty)) {
-        clearDebounceTimer();
-        void runAutoSync({ forceFullCheck: true });
-      }
-      return;
-    }
-
-    if (document.visibilityState === 'visible') {
-      const now = Date.now();
-      if (untrack(dirty) || now - lastBackgroundCheckAt >= VISIBILITY_CHECK_THROTTLE_MS) {
-        lastBackgroundCheckAt = now;
-        void runAutoSync({ forceFullCheck: untrack(dirty) });
-      }
-    }
-  };
-
-  const start = (): void => {
-    disposed = false;
-    setIsOnline(readNavigatorOnline());
-    if (listenersAttached) return;
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('online', handleOnline);
-      window.addEventListener('offline', handleOffline);
-    }
-    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-      document.addEventListener('visibilitychange', handleVisibilityChange);
-    }
-    listenersAttached = true;
-  };
-
-  const dispose = (): void => {
-    disposed = true;
-    clearDebounceTimer();
-    if (!listenersAttached) return;
-    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    }
-    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    }
-    listenersAttached = false;
   };
 
   const cancelPendingSync = (): void => {
@@ -603,7 +420,7 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
   };
 
   const confirmUploadSync = async (): Promise<void> => {
-    const state = pendingState();
+    const state = untrack(pendingState);
     if (!state) return;
 
     setSyncBusy(true);
@@ -611,7 +428,7 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
     try {
       await deps.flushPendingWrites();
       if (deps.getMutationEpoch && deps.getMutationEpoch() !== state.epoch) {
-        const refreshed = await prepareAndApplyLocalMerge();
+        const refreshed = await prepareAndApplyLocalMerge(mergeDeps);
         if (refreshed.result.status === 'up-to-date') {
           setPendingState(null);
           if ((deps.getMutationEpoch?.() ?? refreshed.epoch) === refreshed.epoch) {
@@ -632,7 +449,7 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
       }
 
       await deps.driveSync.confirmAndUpload(
-        deps.getMode(),
+        readModeUntracked(),
         deps.session.getAccessToken(),
         state.result
       );
@@ -647,7 +464,7 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
     } catch (err) {
       if (err instanceof ConcurrentSyncError) {
         try {
-          const rePrepared = await prepareAndApplyLocalMerge();
+          const rePrepared = await prepareAndApplyLocalMerge(mergeDeps);
           if (rePrepared.result.status === 'up-to-date') {
             setPendingState(null);
             if ((deps.getMutationEpoch?.() ?? rePrepared.epoch) === rePrepared.epoch) {
@@ -693,98 +510,22 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
     }
   };
 
-  const closeDriveRevisions = (): void => {
-    setRevisionsModalOpen(false);
-    setRevisionsError(null);
-    setInspectedRevision(null);
-    setInspectingRevisionId(null);
-  };
-
-  const openDriveRevisions = async (): Promise<void> => {
-    if (deps.getMode() !== 'google') return;
-    if (!(await deps.ensureGoogleToken())) return;
-
-    deps.closeAccountModal();
-    setRevisionsModalOpen(true);
-    setRevisionsError(null);
-    setInspectedRevision(null);
-    setInspectingRevisionId(null);
-    setRevisionsLoading(true);
-
-    try {
-      const result = await deps.driveSync.listRevisions(
-        deps.getMode(),
-        deps.session.getAccessToken()
-      );
-      setRevisionsFileId(result.fileId);
-      setRevisions(result.revisions);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to load Drive version history.';
-      deps.handleAuthError(err);
-      setRevisionsError(msg);
-    } finally {
-      setRevisionsLoading(false);
-    }
-  };
-
-  const inspectDriveRevision = async (revisionId: string): Promise<void> => {
-    const fileId = revisionsFileId();
-    if (!fileId || deps.getMode() !== 'google') return;
-    if (!(await deps.ensureGoogleToken())) return;
-
-    setInspectingRevisionId(revisionId);
-    setRevisionsError(null);
-    try {
-      const inspected = await deps.driveSync.inspectRevision(
-        deps.getMode(),
-        deps.session.getAccessToken(),
-        fileId,
-        revisionId
-      );
-      setInspectedRevision(inspected);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to inspect Drive revision.';
-      deps.handleAuthError(err);
-      setRevisionsError(msg);
-      setInspectedRevision(null);
-    } finally {
-      setInspectingRevisionId(null);
-    }
-  };
-
-  const restoreDriveRevision = async (revisionId: string): Promise<void> => {
-    const fileId = revisionsFileId();
-    if (!fileId || deps.getMode() !== 'google') return;
-    if (!(await deps.ensureGoogleToken())) return;
-
-    setRestoringRevision(true);
-    setRevisionsError(null);
-    try {
-      await deps.flushPendingWrites();
-      const localSnapshot = await deps.db.getAllSnapshot();
-      const result = await deps.driveSync.restoreRevision(
-        deps.getMode(),
-        deps.session.getAccessToken(),
-        fileId,
-        revisionId,
-        localSnapshot
-      );
-      await applySnapshotReplacement(result.restoredSnapshot);
+  const revisionsSlice = createDriveRevisionsSlice({
+    db: deps.db,
+    session: deps.session,
+    driveSync: deps.driveSync,
+    getMode: deps.getMode,
+    ensureGoogleToken: deps.ensureGoogleToken,
+    handleAuthError: deps.handleAuthError,
+    flushPendingWrites: deps.flushPendingWrites,
+    applySnapshotReplacement: (next) => applySnapshotReplacement(mergeDeps, next),
+    closeAccountModal: deps.closeAccountModal,
+    onBanner: deps.onBanner,
+    onRevisionRestored: () => {
       markSyncedClean();
       setPendingSync(null);
-      closeDriveRevisions();
-      deps.onBanner({
-        kind: 'success',
-        text: `Restored Drive version (${result.summary.habitsCount} habits, ${result.summary.tasksCount} tasks) and saved as latest.`,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to restore Drive revision.';
-      deps.handleAuthError(err);
-      setRevisionsError(msg);
-    } finally {
-      setRestoringRevision(false);
-    }
-  };
+    },
+  });
 
   return {
     syncBusy,
@@ -795,16 +536,9 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
     isOnline,
     pendingSync,
     setPendingSync,
-    revisionsModalOpen,
-    revisionsLoading,
-    revisionsError,
-    revisionsFileId,
-    revisions,
-    inspectingRevisionId,
-    inspectedRevision,
-    restoringRevision,
-    start,
-    dispose,
+    ...revisionsSlice,
+    start: lifecycle.start,
+    dispose: lifecycle.dispose,
     onDbReady,
     onAuthenticated,
     markDirty,
@@ -814,9 +548,5 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
     startDriveSync,
     cancelPendingSync,
     confirmUploadSync,
-    closeDriveRevisions,
-    openDriveRevisions,
-    inspectDriveRevision,
-    restoreDriveRevision,
   };
 }

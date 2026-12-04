@@ -1,7 +1,7 @@
 import { JSX } from 'solid-js';
 import { Habit, HabitCheckin, HabitNote, Task } from '../../types/domain';
 import { HabitRowTrendInfo, PerfectDaysSummary } from '../../utils/charts-analytics';
-import { HabitPeriodSummary } from '../../utils/streak-calculator';
+import { HabitPeriodSummary } from '../../utils/streaks/types';
 import { TaskOutcomeBucket, TaskRangeSummary } from '../../utils/task-analytics';
 import { ConsistencyHeatmapCard } from './ConsistencyHeatmapCard';
 import { ConsistencyTrendChart } from './ConsistencyTrendChart';

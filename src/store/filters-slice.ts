@@ -4,10 +4,12 @@ import { AdvancedHeatmapMode, AdvancedNotesFilter } from '../utils/advanced-anal
 import { CivilCalendar } from '../utils/civil-calendar';
 import { DateRangePresetId } from '../utils/date-range';
 import {
+  HabitsSortMode,
   OPEN_TASK_BUCKETS,
   TaskSortMode,
   TaskStatusFilterSelection,
-  TodayBoard,
+  TodayHabitSortMode,
+  normalizeStatusFilterSelection,
 } from '../utils/today-board';
 import { PreferencesStorage } from './preferences-store';
 
@@ -31,6 +33,8 @@ export interface FiltersSlice {
   historyHabitFilter: Accessor<'all' | string[]>;
   tasksStatusFilter: Accessor<TaskStatusFilterSelection>;
   tasksSortMode: Accessor<TaskSortMode>;
+  todayHabitsSortMode: Accessor<TodayHabitSortMode>;
+  habitsSortMode: Accessor<HabitsSortMode>;
   advancedHeatmapMode: Accessor<AdvancedHeatmapMode>;
   advancedNotesFilter: Accessor<AdvancedNotesFilter>;
   applyTimeZoneValue: (nextTz: string, updatedAt: number) => void;
@@ -45,6 +49,8 @@ export interface FiltersSlice {
   pruneHabitFilter: (habits: Habit[]) => void;
   setTasksStatusFilter: (nextFilter: TaskStatusFilterSelection) => void;
   setTasksSortMode: (nextSort: TaskSortMode) => void;
+  setTodayHabitsSortMode: (nextSort: TodayHabitSortMode) => void;
+  setHabitsSortMode: (nextSort: HabitsSortMode) => void;
   setAdvancedHeatmapMode: (mode: AdvancedHeatmapMode) => void;
   setAdvancedNotesFilter: (filter: AdvancedNotesFilter) => void;
   resetPreferencesToDefaults: () => void;
@@ -78,6 +84,12 @@ export function createFiltersSlice(deps: FiltersSliceDeps): FiltersSlice {
   );
   const [tasksSortMode, setTasksSortModeSignal] = createSignal<TaskSortMode>(
     PreferencesStorage.readStoredTasksSortMode()
+  );
+  const [todayHabitsSortMode, setTodayHabitsSortModeSignal] = createSignal<TodayHabitSortMode>(
+    PreferencesStorage.readStoredTodayHabitsSortMode()
+  );
+  const [habitsSortMode, setHabitsSortModeSignal] = createSignal<HabitsSortMode>(
+    PreferencesStorage.readStoredHabitsSortMode()
   );
   const [advancedHeatmapMode, setAdvancedHeatmapModeSignal] = createSignal<AdvancedHeatmapMode>(
     PreferencesStorage.readStoredAdvancedHeatmapMode()
@@ -178,7 +190,7 @@ export function createFiltersSlice(deps: FiltersSliceDeps): FiltersSlice {
   };
 
   const setTasksStatusFilter = (nextFilter: TaskStatusFilterSelection): void => {
-    const normalized = TodayBoard.normalizeStatusFilterSelection(nextFilter);
+    const normalized = normalizeStatusFilterSelection(nextFilter);
     PreferencesStorage.persistTasksStatusFilter(normalized);
     setTasksStatusFilterSignal(normalized);
   };
@@ -186,6 +198,16 @@ export function createFiltersSlice(deps: FiltersSliceDeps): FiltersSlice {
   const setTasksSortMode = (nextSort: TaskSortMode): void => {
     PreferencesStorage.persistTasksSortMode(nextSort);
     setTasksSortModeSignal(nextSort);
+  };
+
+  const setTodayHabitsSortMode = (nextSort: TodayHabitSortMode): void => {
+    PreferencesStorage.persistTodayHabitsSortMode(nextSort);
+    setTodayHabitsSortModeSignal(nextSort);
+  };
+
+  const setHabitsSortMode = (nextSort: HabitsSortMode): void => {
+    PreferencesStorage.persistHabitsSortMode(nextSort);
+    setHabitsSortModeSignal(nextSort);
   };
 
   const setAdvancedHeatmapMode = (mode: AdvancedHeatmapMode): void => {
@@ -213,6 +235,8 @@ export function createFiltersSlice(deps: FiltersSliceDeps): FiltersSlice {
       setHistoryHabitFilterSignal('all');
       setTasksStatusFilterSignal([...OPEN_TASK_BUCKETS]);
       setTasksSortModeSignal('default');
+      setTodayHabitsSortModeSignal('default');
+      setHabitsSortModeSignal('default');
       setAdvancedHeatmapModeSignal('combined');
       setAdvancedNotesFilterSignal('all');
     });
@@ -233,6 +257,8 @@ export function createFiltersSlice(deps: FiltersSliceDeps): FiltersSlice {
     historyHabitFilter,
     tasksStatusFilter,
     tasksSortMode,
+    todayHabitsSortMode,
+    habitsSortMode,
     advancedHeatmapMode,
     advancedNotesFilter,
     applyTimeZoneValue,
@@ -247,6 +273,8 @@ export function createFiltersSlice(deps: FiltersSliceDeps): FiltersSlice {
     pruneHabitFilter,
     setTasksStatusFilter,
     setTasksSortMode,
+    setTodayHabitsSortMode,
+    setHabitsSortMode,
     setAdvancedHeatmapMode,
     setAdvancedNotesFilter,
     resetPreferencesToDefaults,

@@ -1,9 +1,9 @@
 import { For, JSX, Show } from 'solid-js';
 import { Habit } from '../../types/domain';
 import { HabitRowTrendInfo } from '../../utils/charts-analytics';
-import { DateRangeResolver } from '../../utils/date-range';
-import { HabitSchedule } from '../../utils/habit-schedule';
-import { HabitPeriodSummary } from '../../utils/streak-calculator';
+import { formatDateRangeLabel } from '../../utils/date-range';
+import { formatHabitNumericValue } from '../../utils/habit-schedule';
+import { HabitPeriodSummary } from '../../utils/streaks/types';
 import { HabitBadge } from '../HabitBadge';
 
 interface HabitBreakdownListProps {
@@ -32,10 +32,7 @@ export function HabitBreakdownList(props: HabitBreakdownListProps): JSX.Element 
             <p class="text-xs text-ink-subtle">
               {props.rangeLabel} ·{' '}
               <span class="font-mono tabular-nums">
-                {DateRangeResolver.formatRangeLabel(
-                  props.effectiveRangeStart,
-                  props.effectiveRangeEnd
-                )}
+                {formatDateRangeLabel(props.effectiveRangeStart, props.effectiveRangeEnd)}
               </span>
             </p>
           </div>
@@ -112,7 +109,7 @@ export function HabitBreakdownList(props: HabitBreakdownListProps): JSX.Element 
                         </span>
                         <Show when={row.totalValue !== undefined}>
                           <span class="whitespace-nowrap text-ink-secondary">
-                            {HabitSchedule.formatNumericValue(row.totalValue!)}
+                            {formatHabitNumericValue(row.totalValue!)}
                             {row.unit ? ` ${row.unit}` : ''} total
                           </span>
                         </Show>

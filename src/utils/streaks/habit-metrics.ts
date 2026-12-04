@@ -1,6 +1,7 @@
-import { Habit, HabitCheckin, normalizeWeeklyTarget } from '../../types/domain';
+import { Habit, HabitCheckin } from '../../types/domain';
+import { normalizeWeeklyTarget } from '../domain-normalizers';
 import { CivilCalendar } from '../civil-calendar';
-import { HabitSchedule } from '../habit-schedule';
+import { getHabitScheduleAtDay, getHabitScheduleSegmentsInRange } from '../habit-schedule';
 import { buildHabitDoneSet, countDoneInRange, effectiveFlexibleWeekTarget } from './helpers';
 import { StreakMetrics, StreakMilestone, StreakUnit, WeeklyHabitProgress } from './types';
 
@@ -35,8 +36,8 @@ export function calculateWeeklyProgress(
     };
   }
 
-  const activeSched = HabitSchedule.getAtDay(habit, todayDay);
-  const segs = HabitSchedule.getSegmentsInRange(habit, effectiveStart, weekEnd);
+  const activeSched = getHabitScheduleAtDay(habit, todayDay);
+  const segs = getHabitScheduleSegmentsInRange(habit, effectiveStart, weekEnd);
 
   if (segs.length === 1) {
     const weeklyTarget = activeSched.weeklyTarget;
@@ -337,7 +338,7 @@ export function calculateHabitStreaks(
   }
 
   // Versioned scheduleHistory path
-  const latestSchedule = HabitSchedule.getAtDay(habit, Math.max(habit.startDay, effectiveEnd));
+  const latestSchedule = getHabitScheduleAtDay(habit, Math.max(habit.startDay, effectiveEnd));
   const streakUnit: StreakUnit = latestSchedule.weeklyTarget !== null ? 'weeks' : 'days';
 
   // 1. Period completion rate across [effectiveStart .. effectiveEnd]
@@ -349,7 +350,7 @@ export function calculateHabitStreaks(
     for (let ws = firstPeriodWeek; ws <= lastPeriodWeek; ws += 7) {
       const wFullStart = Math.max(habit.startDay, ws);
       const wFullEnd = ws + 6;
-      const segs = HabitSchedule.getSegmentsInRange(habit, wFullStart, wFullEnd);
+      const segs = getHabitScheduleSegmentsInRange(habit, wFullStart, wFullEnd);
       let donePriorInWeek = 0;
 
       for (let idx = 0; idx < segs.length; idx++) {
@@ -420,7 +421,7 @@ export function calculateHabitStreaks(
         const wFullStart = Math.max(habit.startDay, ws);
         const wFullEnd = ws + 6;
         const wEvalEnd = Math.min(wFullEnd, effectiveEnd);
-        const segs = HabitSchedule.getSegmentsInRange(habit, wFullStart, wFullEnd);
+        const segs = getHabitScheduleSegmentsInRange(habit, wFullStart, wFullEnd);
         let donePriorInWeek = 0;
         let anyFixedScheduled = false;
         let allFixedPassed = true;
@@ -510,7 +511,7 @@ export function calculateHabitStreaks(
         const wFullStart = Math.max(habit.startDay, ws);
         const wFullEnd = ws + 6;
         const wEvalEnd = Math.min(wFullEnd, effectiveEnd);
-        const segs = HabitSchedule.getSegmentsInRange(habit, wFullStart, wFullEnd);
+        const segs = getHabitScheduleSegmentsInRange(habit, wFullStart, wFullEnd);
         let donePriorInWeek = 0;
 
         for (let idx = 0; idx < segs.length; idx++) {
@@ -568,7 +569,7 @@ export function calculateHabitStreaks(
         const wFullStart = Math.max(habit.startDay, ws);
         const wFullEnd = ws + 6;
         const wEvalEnd = Math.min(wFullEnd, effectiveEnd);
-        const segs = HabitSchedule.getSegmentsInRange(habit, wFullStart, wFullEnd);
+        const segs = getHabitScheduleSegmentsInRange(habit, wFullStart, wFullEnd);
 
         const donePriorBeforeIdx: number[] = new Array<number>(segs.length).fill(0);
         let runningPrior = 0;

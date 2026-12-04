@@ -1,7 +1,7 @@
 import { DomainSnapshot } from '../types/domain';
 import { CivilCalendar } from '../utils/civil-calendar';
-import { SnapshotCodec } from './snapshot-codec';
-import { SnapshotMerger } from './snapshot-merger';
+import { packSnapshot, unpackSnapshot } from './snapshot-codec';
+import { mergeSnapshots } from './snapshot-merger';
 
 export interface BackupImportResult {
   mergedSnapshot: DomainSnapshot;
@@ -13,29 +13,27 @@ export interface BackupImportResult {
   };
 }
 
-export class BackupService {
-  public static buildFilename(todayDay: number): string {
-    return `habits-backup-${CivilCalendar.toInputDateValue(todayDay)}.bin`;
-  }
+export function buildBackupFilename(todayDay: number): string {
+  return `habits-backup-${CivilCalendar.toInputDateValue(todayDay)}.bin`;
+}
 
-  public static exportBytes(snapshot: DomainSnapshot): Uint8Array {
-    return SnapshotCodec.pack(snapshot);
-  }
+export function exportBackupBytes(snapshot: DomainSnapshot): Uint8Array {
+  return packSnapshot(snapshot);
+}
 
-  public static importBytes(
-    localSnapshot: DomainSnapshot,
-    fileBytes: Uint8Array
-  ): BackupImportResult {
-    const importedSnapshot = SnapshotCodec.unpack(fileBytes);
-    const mergedSnapshot = SnapshotMerger.merge(localSnapshot, importedSnapshot);
-    return {
-      mergedSnapshot,
-      importedCounts: {
-        habits: importedSnapshot.habits.length,
-        checkins: importedSnapshot.checkins.length,
-        notes: importedSnapshot.notes.length,
-        tasks: importedSnapshot.tasks.filter((t) => t.deletedAt === null).length,
-      },
-    };
-  }
+export function importBackupBytes(
+  localSnapshot: DomainSnapshot,
+  fileBytes: Uint8Array
+): BackupImportResult {
+  const importedSnapshot = unpackSnapshot(fileBytes);
+  const mergedSnapshot = mergeSnapshots(localSnapshot, importedSnapshot);
+  return {
+    mergedSnapshot,
+    importedCounts: {
+      habits: importedSnapshot.habits.length,
+      checkins: importedSnapshot.checkins.length,
+      notes: importedSnapshot.notes.length,
+      tasks: importedSnapshot.tasks.filter((t) => t.deletedAt === null).length,
+    },
+  };
 }

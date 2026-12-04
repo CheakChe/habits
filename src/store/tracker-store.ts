@@ -178,6 +178,8 @@ export class TrackerStore {
       historyCustomEndDay: this.filters.historyCustomEndDay,
       tasksStatusFilter: this.filters.tasksStatusFilter,
       tasksSortMode: this.filters.tasksSortMode,
+      todayHabitsSortMode: this.filters.todayHabitsSortMode,
+      habitsSortMode: this.filters.habitsSortMode,
     });
   }
 

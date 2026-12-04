@@ -1,11 +1,13 @@
-import {
-  Habit,
-  HabitCheckin,
-  compareByCreatedAtAndId,
-  normalizeWeeklyTarget,
-} from '../../types/domain';
+import { Habit, HabitCheckin } from '../../types/domain';
 import { CivilCalendar } from '../civil-calendar';
-import { HabitSchedule } from '../habit-schedule';
+import { normalizeWeeklyTarget } from '../domain-normalizers';
+import { compareByCreatedAtAndId } from '../entity-helpers';
+import {
+  getHabitCheckinValueForDay,
+  getHabitScheduleSegmentsInRange,
+  hasHabitDailyTarget,
+  isHabitCheckinDoneForDay,
+} from '../habit-schedule';
 import { calculateHabitStreaks } from './habit-metrics';
 import { effectiveFlexibleWeekTarget, groupCheckinsByHabit } from './helpers';
 import { DayHabitCounts, HabitPeriodSummary } from './types';
@@ -43,7 +45,7 @@ export function computePeriodDayStats(
   const doneByHabit = new Map<string, Set<number>>();
   for (const c of checkins) {
     const habit = habitById.get(c.habitId);
-    if (!habit || !HabitSchedule.isCheckinDoneForDay(habit, c, c.dayIndex)) {
+    if (!habit || !isHabitCheckinDoneForDay(habit, c, c.dayIndex)) {
       continue;
     }
     let set = doneByHabit.get(c.habitId);
@@ -141,7 +143,7 @@ export function computePeriodDayStats(
       const evalEnd = Math.min(wFullEnd, todayDay);
       if (evalEnd < wFullStart) continue;
 
-      const segs = HabitSchedule.getSegmentsInRange(habit, wFullStart, wFullEnd);
+      const segs = getHabitScheduleSegmentsInRange(habit, wFullStart, wFullEnd);
       let donePriorInWeek = 0;
 
       for (let idx = 0; idx < segs.length; idx++) {
@@ -256,11 +258,11 @@ export function summarizeHabitsForRange(
       completedDays: metrics.completedScheduledDays,
       missedDays: Math.max(0, metrics.scheduledDays - metrics.completedScheduledDays),
     };
-    if (HabitSchedule.hasAnyDailyTarget(habit) && effectiveEnd >= effectiveStart) {
+    if (hasHabitDailyTarget(habit) && effectiveEnd >= effectiveStart) {
       let totalValue = 0;
       for (const c of habitCheckins) {
         if (c.dayIndex >= effectiveStart && c.dayIndex <= effectiveEnd) {
-          totalValue += HabitSchedule.getCheckinValueForDay(habit, c, c.dayIndex);
+          totalValue += getHabitCheckinValueForDay(habit, c, c.dayIndex);
         }
       }
       baseSummary.totalValue = Math.round(totalValue * 100) / 100;

@@ -7,57 +7,38 @@ import {
   HabitNote,
   ReminderSlot,
   Task,
-  compareByCreatedAtAndId,
 } from '../types/domain';
-import { HabitSchedule } from '../utils/habit-schedule';
-import { RuntimeProfiler } from '../utils/profiler';
+import { getHabitScheduleAtDay, isHabitCheckinDoneForDay } from '../utils/habit-schedule';
+import { isProfilerEnabled, recordProfilerMetric } from '../utils/profiler';
 import { ReminderPlanner } from '../utils/reminder-planner';
-import { StreakCalculator } from '../utils/streak-calculator';
+import { calculateHabitStreaks, calculateWeeklyProgress } from '../utils/streaks/habit-metrics';
 import { groupCheckinsByHabit } from '../utils/streaks/helpers';
 import {
+  HabitsSortMode,
   TaskSortMode,
   TaskStatusBucket,
   TaskStatusFilterSelection,
-  TodayBoard,
+  TodayHabitSortMode,
+  TodayTasksPartition,
+  filterTasksByStatuses,
+  getFlexibleWeekStatus,
+  getNoDateTasks,
+  getScheduledHabits,
+  getTaskBucket,
+  getTodayAndOverdueTasks,
+  sortHabits,
+  sortTodayHabits,
 } from '../utils/today-board';
+import type {
+  HabitsHabitMetrics,
+  HabitsViewData,
+  TasksViewData,
+  TodayHabitMetrics,
+  TodayViewData,
+} from '../types/views';
 import { createLazyActiveMemo } from './lazy-memo';
 
-export interface TodayHabitMetrics {
-  metrics: ReturnType<typeof StreakCalculator.calculate>;
-  weekly: ReturnType<typeof StreakCalculator.calculateWeeklyProgress>;
-  flexStatus: ReturnType<typeof TodayBoard.getFlexibleWeekStatus>;
-}
-
-export interface TodayViewData {
-  scheduledHabits: Habit[];
-  partitionedTasks: ReturnType<typeof TodayBoard.getTodayAndOverdueTasks>;
-  noDateTasks: Task[];
-  checkinMap: Map<string, HabitCheckin>;
-  noteMap: Map<string, string>;
-  activeSlotMap: Map<string, ReminderSlot>;
-  completedHabitsCount: number;
-  habitMetricsMap: Map<string, TodayHabitMetrics>;
-}
-
-export interface HabitsHabitMetrics {
-  metrics: ReturnType<typeof StreakCalculator.calculate>;
-  weekly: ReturnType<typeof StreakCalculator.calculateWeeklyProgress>;
-  activeSchedule: ReturnType<typeof HabitSchedule.getAtDay>;
-}
-
-export interface HabitsViewData {
-  activeCount: number;
-  archivedCount: number;
-  activeSlotMap: Map<string, ReminderSlot>;
-  habitMetricsMap: Map<string, HabitsHabitMetrics>;
-}
-
-export interface TasksViewData {
-  visibleTasks: Task[];
-  activeSlotMap: Map<string, ReminderSlot>;
-  bucketCounts: Record<TaskStatusBucket, number>;
-  baseFiltered: Task[];
-}
+export type { HabitsViewData, TasksViewData, TodayViewData };
 
 export interface GranularBoardDeps {
   snapshot: Accessor<DomainSnapshot>;
@@ -113,6 +94,7 @@ interface CachedTodayHabit {
 interface CachedTodayHabitsResult {
   scheduledHabits: Habit[];
   checkinMap: Map<string, HabitCheckin>;
+  doneIds: Set<string>;
   completedHabitsCount: number;
   habitMetricsMap: Map<string, TodayHabitMetrics>;
 }
@@ -121,6 +103,7 @@ export function createTodayDataSelector(
   input: GranularBoardDeps & {
     isActive: Accessor<boolean>;
     todayDay: Accessor<number>;
+    sortMode?: Accessor<TodayHabitSortMode>;
   }
 ): Accessor<TodayViewData | null> {
   const getHabits = input.habits ?? (() => input.snapshot().habits);
@@ -128,6 +111,7 @@ export function createTodayDataSelector(
   const getNotes = input.notes ?? (() => input.snapshot().notes);
   const getTasks = input.tasks ?? (() => input.snapshot().tasks);
   const getSlots = input.reminderSlots ?? (() => input.snapshot().reminderSlots ?? []);
+  const getSortMode = input.sortMode ?? ((): TodayHabitSortMode => 'default');
 
   const tasksVer = createMemo<number>((prev) => {
     getTasks();
@@ -161,7 +145,7 @@ export function createTodayDataSelector(
 
   let cachedTasksVer = -1;
   let cachedTasksResult: {
-    partitionedTasks: ReturnType<typeof TodayBoard.getTodayAndOverdueTasks>;
+    partitionedTasks: TodayTasksPartition;
     noDateTasks: Task[];
   } = {
     partitionedTasks: { overdue: [], dueToday: [] },
@@ -179,9 +163,12 @@ export function createTodayDataSelector(
   let cachedHabitsResult: CachedTodayHabitsResult = {
     scheduledHabits: [],
     checkinMap: new Map(),
+    doneIds: new Set(),
     completedHabitsCount: 0,
     habitMetricsMap: new Map(),
   };
+  let cachedSortedKey = '';
+  let cachedSortedHabits: Habit[] = [];
 
   return createLazyActiveMemo(
     input.isActive,
@@ -190,17 +177,18 @@ export function createTodayDataSelector(
       notesVer();
       slotsVer();
       habitsVer();
+      getSortMode();
     },
     () => {
-      const startMs = RuntimeProfiler.enabled ? performance.now() : 0;
+      const startMs = isProfilerEnabled() ? performance.now() : 0;
       const todayDay = untrack(input.todayDay);
 
       const curTasksVer = untrack(tasksVer);
       if (curTasksVer !== cachedTasksVer) {
         const tasks = unwrap(untrack(getTasks));
         cachedTasksResult = {
-          partitionedTasks: TodayBoard.getTodayAndOverdueTasks(tasks, todayDay),
-          noDateTasks: TodayBoard.getNoDateTasks(tasks),
+          partitionedTasks: getTodayAndOverdueTasks(tasks, todayDay),
+          noDateTasks: getNoDateTasks(tasks),
         };
         cachedTasksVer = curTasksVer;
       }
@@ -233,6 +221,7 @@ export function createTodayDataSelector(
 
         const scheduledHabits: Habit[] = [];
         const checkinMap = new Map<string, HabitCheckin>();
+        const doneIds = new Set<string>();
         const habitMetricsMap = new Map<string, TodayHabitMetrics>();
         let completedHabitsCount = 0;
 
@@ -255,22 +244,21 @@ export function createTodayDataSelector(
             entry = prev;
           } else {
             const checkinEntry = findCheckinForDay(habitCheckins, todayDay);
-            const scheduled =
-              TodayBoard.getScheduledHabits([habit], todayDay, habitCheckins).length > 0;
+            const scheduled = getScheduledHabits([habit], todayDay, habitCheckins).length > 0;
             const isDone = scheduled
-              ? HabitSchedule.isCheckinDoneForDay(habit, checkinEntry, todayDay)
+              ? isHabitCheckinDoneForDay(habit, checkinEntry, todayDay)
               : false;
             const metrics: TodayHabitMetrics | null = scheduled
               ? {
-                  metrics: StreakCalculator.calculate(
+                  metrics: calculateHabitStreaks(
                     habit,
                     habitCheckins,
                     todayDay - 29,
                     todayDay,
                     true
                   ),
-                  weekly: StreakCalculator.calculateWeeklyProgress(habit, habitCheckins, todayDay),
-                  flexStatus: TodayBoard.getFlexibleWeekStatus(habit, habitCheckins, todayDay),
+                  weekly: calculateWeeklyProgress(habit, habitCheckins, todayDay),
+                  flexStatus: getFlexibleWeekStatus(habit, habitCheckins, todayDay),
                 }
               : null;
             entry = {
@@ -293,6 +281,7 @@ export function createTodayDataSelector(
             scheduledHabits.push(habit);
             habitMetricsMap.set(habit.id, entry.metrics);
             if (entry.isDone) {
+              doneIds.add(habit.id);
               completedHabitsCount += 1;
             }
           }
@@ -304,19 +293,29 @@ export function createTodayDataSelector(
           }
         }
 
-        scheduledHabits.sort(compareByCreatedAtAndId);
-
         cachedHabitsResult = {
           scheduledHabits,
           checkinMap,
+          doneIds,
           completedHabitsCount,
           habitMetricsMap,
         };
         cachedHabitsVer = curHabitsVer;
       }
 
+      const sortMode = untrack(getSortMode);
+      const nextSortedKey = `${curHabitsVer}:${curSlotsVer}:${sortMode}`;
+      if (nextSortedKey !== cachedSortedKey) {
+        cachedSortedHabits = sortTodayHabits(cachedHabitsResult.scheduledHabits, sortMode, {
+          isDone: (habit) => cachedHabitsResult.doneIds.has(habit.id),
+          activeSlotMap: cachedSlotsResult,
+          getStreak: (habit) => cachedHabitsResult.habitMetricsMap.get(habit.id)?.metrics,
+        });
+        cachedSortedKey = nextSortedKey;
+      }
+
       const result: TodayViewData = {
-        scheduledHabits: cachedHabitsResult.scheduledHabits,
+        scheduledHabits: cachedSortedHabits,
         partitionedTasks: cachedTasksResult.partitionedTasks,
         noDateTasks: cachedTasksResult.noDateTasks,
         checkinMap: cachedHabitsResult.checkinMap,
@@ -325,8 +324,8 @@ export function createTodayDataSelector(
         completedHabitsCount: cachedHabitsResult.completedHabitsCount,
         habitMetricsMap: cachedHabitsResult.habitMetricsMap,
       };
-      if (RuntimeProfiler.enabled) {
-        RuntimeProfiler.record('selector.today', performance.now() - startMs);
+      if (isProfilerEnabled()) {
+        recordProfilerMetric('selector.today', performance.now() - startMs);
       }
       return result;
     }
@@ -345,11 +344,13 @@ export function createHabitsDataSelector(
   input: GranularBoardDeps & {
     isActive: Accessor<boolean>;
     todayDay: Accessor<number>;
+    sortMode?: Accessor<HabitsSortMode>;
   }
 ): Accessor<HabitsViewData | null> {
   const getHabits = input.habits ?? (() => input.snapshot().habits);
   const getCheckins = input.checkins ?? (() => input.snapshot().checkins);
   const getSlots = input.reminderSlots ?? (() => input.snapshot().reminderSlots ?? []);
+  const getSortMode = input.sortMode ?? ((): HabitsSortMode => 'default');
 
   const slotsVer = createMemo<number>((prev) => {
     getSlots();
@@ -375,23 +376,27 @@ export function createHabitsDataSelector(
   let cachedHabitsVer = -1;
   const habitCache = new Map<string, CachedHabitsHabit>();
   let cachedHabitsResult: {
-    activeCount: number;
-    archivedCount: number;
+    activeHabits: Habit[];
+    archivedHabits: Habit[];
     habitMetricsMap: Map<string, HabitsHabitMetrics>;
   } = {
-    activeCount: 0,
-    archivedCount: 0,
+    activeHabits: [],
+    archivedHabits: [],
     habitMetricsMap: new Map(),
   };
+  let cachedSortedKey = '';
+  let cachedSortedActive: Habit[] = [];
+  let cachedSortedArchived: Habit[] = [];
 
   return createLazyActiveMemo(
     input.isActive,
     () => {
       slotsVer();
       habitsVer();
+      getSortMode();
     },
     () => {
-      const startMs = RuntimeProfiler.enabled ? performance.now() : 0;
+      const startMs = isProfilerEnabled() ? performance.now() : 0;
       const todayDay = untrack(input.todayDay);
 
       const curSlotsVer = untrack(slotsVer);
@@ -406,14 +411,17 @@ export function createHabitsDataSelector(
         const fallbackGrouped = input.getHabitCheckins
           ? null
           : groupCheckinsByHabit(unwrap(untrack(getCheckins)));
-        let activeCount = 0;
+        const activeHabits: Habit[] = [];
+        const archivedHabits: Habit[] = [];
         const habitMetricsMap = new Map<string, HabitsHabitMetrics>();
         const seenIds = new Set<string>();
 
         for (const habit of habits) {
           seenIds.add(habit.id);
           if (habit.archivedAt === null) {
-            activeCount += 1;
+            activeHabits.push(habit);
+          } else {
+            archivedHabits.push(habit);
           }
           const habitCheckins = input.getHabitCheckins
             ? untrack(() => input.getHabitCheckins!(habit.id))
@@ -436,15 +444,9 @@ export function createHabitsDataSelector(
               habitCheckins,
               todayDay,
               metrics: {
-                metrics: StreakCalculator.calculate(
-                  habit,
-                  habitCheckins,
-                  todayDay - 29,
-                  todayDay,
-                  true
-                ),
-                weekly: StreakCalculator.calculateWeeklyProgress(habit, habitCheckins, todayDay),
-                activeSchedule: HabitSchedule.getAtDay(habit, todayDay),
+                metrics: calculateHabitStreaks(habit, habitCheckins, todayDay - 29, todayDay, true),
+                weekly: calculateWeeklyProgress(habit, habitCheckins, todayDay),
+                activeSchedule: getHabitScheduleAtDay(habit, todayDay),
               },
             };
             habitCache.set(habit.id, entry);
@@ -459,21 +461,44 @@ export function createHabitsDataSelector(
         }
 
         cachedHabitsResult = {
-          activeCount,
-          archivedCount: habits.length - activeCount,
+          activeHabits,
+          archivedHabits,
           habitMetricsMap,
         };
         cachedHabitsVer = curHabitsVer;
       }
 
+      const sortMode = untrack(getSortMode);
+      const nextSortedKey = `${curHabitsVer}:${curSlotsVer}:${sortMode}`;
+      if (nextSortedKey !== cachedSortedKey) {
+        const sortContext = {
+          activeSlotMap: cachedSlotsResult,
+          getMetrics: (habit: Habit) => {
+            const m = cachedHabitsResult.habitMetricsMap.get(habit.id)?.metrics;
+            return m
+              ? {
+                  currentStreak: m.currentStreak,
+                  streakUnit: m.streakUnit,
+                  completionRate: m.completionRate,
+                }
+              : undefined;
+          },
+        };
+        cachedSortedActive = sortHabits(cachedHabitsResult.activeHabits, sortMode, sortContext);
+        cachedSortedArchived = sortHabits(cachedHabitsResult.archivedHabits, sortMode, sortContext);
+        cachedSortedKey = nextSortedKey;
+      }
+
       const result: HabitsViewData = {
-        activeCount: cachedHabitsResult.activeCount,
-        archivedCount: cachedHabitsResult.archivedCount,
+        activeCount: cachedSortedActive.length,
+        archivedCount: cachedSortedArchived.length,
+        activeHabits: cachedSortedActive,
+        archivedHabits: cachedSortedArchived,
         activeSlotMap: cachedSlotsResult,
         habitMetricsMap: cachedHabitsResult.habitMetricsMap,
       };
-      if (RuntimeProfiler.enabled) {
-        RuntimeProfiler.record('selector.habits', performance.now() - startMs);
+      if (isProfilerEnabled()) {
+        recordProfilerMetric('selector.habits', performance.now() - startMs);
       }
       return result;
     }
@@ -514,7 +539,7 @@ export function createTasksDataSelector(
       input.sortMode();
     },
     () => {
-      const startMs = RuntimeProfiler.enabled ? performance.now() : 0;
+      const startMs = isProfilerEnabled() ? performance.now() : 0;
       const tasks = unwrap(untrack(getTasks));
       const todayDay = untrack(input.todayDay);
       const curSlotsVer = untrack(slotsVer);
@@ -534,7 +559,7 @@ export function createTasksDataSelector(
         archived: 0,
       };
       for (const task of visibleTasks) {
-        const bucket = TodayBoard.getTaskBucket(task, todayDay);
+        const bucket = getTaskBucket(task, todayDay);
         bucketCounts[bucket] += 1;
       }
 
@@ -542,7 +567,7 @@ export function createTasksDataSelector(
         visibleTasks,
         activeSlotMap: cachedSlotsResult,
         bucketCounts,
-        baseFiltered: TodayBoard.filterTasksByStatuses(
+        baseFiltered: filterTasksByStatuses(
           tasks,
           todayDay,
           untrack(input.statusFilter),
@@ -550,8 +575,8 @@ export function createTasksDataSelector(
           untrack(input.sortMode)
         ),
       };
-      if (RuntimeProfiler.enabled) {
-        RuntimeProfiler.record('selector.tasks', performance.now() - startMs);
+      if (isProfilerEnabled()) {
+        recordProfilerMetric('selector.tasks', performance.now() - startMs);
       }
       return result;
     }

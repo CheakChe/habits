@@ -1,11 +1,19 @@
 import { For, JSX, Show, createEffect, createMemo, createSignal } from 'solid-js';
-import { DomainSnapshot, Habit, HabitCheckin, compareByCreatedAtAndId } from '../../types/domain';
+import { DomainSnapshot, Habit, HabitCheckin } from '../../types/domain';
 import { CivilCalendar } from '../../utils/civil-calendar';
-import { DayCellClassifier, DayCellTone } from '../../utils/date-range';
+import { compareByCreatedAtAndId } from '../../utils/entity-helpers';
+import { DayCellTone, classifyDayCellTone } from '../../utils/date-range';
 import { HabitAppearance } from '../../utils/habit-appearance';
-import { HabitSchedule } from '../../utils/habit-schedule';
-import { StreakCalculator } from '../../utils/streak-calculator';
-import { TaskAnalytics } from '../../utils/task-analytics';
+import {
+  formatHabitNumericValue,
+  getHabitCheckinValueForDay,
+  getHabitScheduleAtDay,
+  getHabitScheduleSegmentsInRange,
+  isHabitCheckinDoneForDay,
+} from '../../utils/habit-schedule';
+import { calculateWeeklyProgress } from '../../utils/streaks/habit-metrics';
+import { computePeriodDayStats } from '../../utils/streaks/period-stats';
+import { getTasksForDay } from '../../utils/task-analytics';
 import { MeasuredQuickControls } from '../controls/MeasuredQuickControls';
 import { HabitBadge } from '../HabitBadge';
 import {
@@ -91,7 +99,7 @@ export function HistoryCalendarPanel(props: HistoryCalendarPanelProps): JSX.Elem
   const monthDayStats = createMemo(() => {
     const days = monthGrid().days;
     if (days.length === 0) return new Map<number, { scheduled: number; done: number }>();
-    return StreakCalculator.getPeriodDayStats(
+    return computePeriodDayStats(
       props.targetHabits,
       props.snapshot.checkins,
       days[0],
@@ -105,7 +113,7 @@ export function HistoryCalendarPanel(props: HistoryCalendarPanelProps): JSX.Elem
   );
 
   const selectedDayTasks = createMemo(() =>
-    TaskAnalytics.tasksForDay(props.snapshot.tasks, props.selectedDay, props.timeZone)
+    getTasksForDay(props.snapshot.tasks, props.selectedDay, props.timeZone)
   );
 
   const selectedDayTasksCount = createMemo(() => {
@@ -163,12 +171,7 @@ export function HistoryCalendarPanel(props: HistoryCalendarPanelProps): JSX.Elem
               };
 
               const tone = createMemo(() =>
-                DayCellClassifier.classify(
-                  dayIndex,
-                  props.todayDay,
-                  stats().scheduled,
-                  stats().done
-                )
+                classifyDayCellTone(dayIndex, props.todayDay, stats().scheduled, stats().done)
               );
 
               return (
@@ -243,11 +246,11 @@ export function HistoryCalendarPanel(props: HistoryCalendarPanelProps): JSX.Elem
               {(habit) => {
                 const checkinEntry = () => checkinIndex().get(`${habit.id}:${props.selectedDay}`);
                 const activeTarget = () =>
-                  HabitSchedule.getAtDay(habit, props.selectedDay).dailyTarget;
+                  getHabitScheduleAtDay(habit, props.selectedDay).dailyTarget;
                 const currentValue = () =>
-                  HabitSchedule.getCheckinValueForDay(habit, checkinEntry(), props.selectedDay);
+                  getHabitCheckinValueForDay(habit, checkinEntry(), props.selectedDay);
                 const isDone = () =>
-                  HabitSchedule.isCheckinDoneForDay(habit, checkinEntry(), props.selectedDay);
+                  isHabitCheckinDoneForDay(habit, checkinEntry(), props.selectedDay);
                 const isPartial = () => {
                   const target = activeTarget();
                   return target !== null && !isDone() && currentValue() > 0;
@@ -260,15 +263,15 @@ export function HistoryCalendarPanel(props: HistoryCalendarPanelProps): JSX.Elem
                 const accentColor = () => habit.color;
                 const scheduleStatusLabel = () => {
                   const day = props.selectedDay;
-                  const sched = HabitSchedule.getAtDay(habit, day);
+                  const sched = getHabitScheduleAtDay(habit, day);
                   const valPrefix =
                     sched.dailyTarget !== null
-                      ? `${HabitSchedule.formatNumericValue(currentValue())}/${HabitSchedule.formatNumericValue(sched.dailyTarget)}${habit.unit ? ` ${habit.unit}` : ''} · `
+                      ? `${formatHabitNumericValue(currentValue())}/${formatHabitNumericValue(sched.dailyTarget)}${habit.unit ? ` ${habit.unit}` : ''} · `
                       : '';
                   if (sched.weeklyTarget !== null) {
                     const weekStart = CivilCalendar.startOfWeek(day);
                     const weekEnd = weekStart + 6;
-                    const segs = HabitSchedule.getSegmentsInRange(
+                    const segs = getHabitScheduleSegmentsInRange(
                       habit,
                       Math.max(habit.startDay, weekStart),
                       weekEnd
@@ -279,11 +282,7 @@ export function HistoryCalendarPanel(props: HistoryCalendarPanelProps): JSX.Elem
                       day <= props.todayDay
                         ? Math.min(activeSeg ? activeSeg.end : weekEnd, props.todayDay)
                         : day;
-                    const wk = StreakCalculator.calculateWeeklyProgress(
-                      habit,
-                      props.snapshot.checkins,
-                      evalDay
-                    );
+                    const wk = calculateWeeklyProgress(habit, props.snapshot.checkins, evalDay);
                     const flexLabel = wk.isComplete
                       ? `Flexible (${wk.completedDays}/${wk.scheduledDays} wk complete)`
                       : `Flexible (${wk.completedDays}/${wk.scheduledDays} wk)`;

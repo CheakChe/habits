@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { onTestFinished, test } from 'vitest';
 import { SessionManager } from '../src/auth/session-manager';
 import { HabitDatabase } from '../src/db/habit-database';
 import { CalendarReminderService, CalendarSyncPlan } from '../src/sync/calendar-reminder-service';
@@ -8,14 +8,24 @@ import {
   DriveSyncService,
   SyncPreparationResult,
 } from '../src/sync/drive-sync-service';
-import { SnapshotCodec } from '../src/sync/snapshot-codec';
-import { SnapshotMerger } from '../src/sync/snapshot-merger';
+import { packSnapshot, unpackSnapshot } from '../src/sync/snapshot-codec';
+import { mergeSnapshots } from '../src/sync/snapshot-merger';
 import { DomainSnapshot } from '../src/types/domain';
 import { TrackerStore } from '../src/store/tracker-store';
 import { AuthError } from '../src/utils/helpers';
 import { ReminderPlanner, ReminderPreferences } from '../src/utils/reminder-planner';
-import { RuntimeProfiler } from '../src/utils/profiler';
-import { OPEN_TASK_BUCKETS, TodayBoard } from '../src/utils/today-board';
+import {
+  getProfilerSnapshot,
+  isProfilerEnabled,
+  recordProfilerMetric,
+  resetProfiler,
+  setProfilerEnabled,
+} from '../src/utils/profiler';
+import {
+  OPEN_TASK_BUCKETS,
+  filterTasksByStatuses,
+  normalizeStatusFilterSelection,
+} from '../src/utils/today-board';
 import { FakeIndexedDBFactory } from './helpers/fake-indexeddb';
 
 function installTestGlobals() {
@@ -88,9 +98,9 @@ function installTestGlobals() {
   return { fakeDb, storageMap, restore };
 }
 
-test('HabitDatabase manages habits, checkins, notes, tasks, monotonic timestamps, and replaceSnapshot', async (t) => {
+test('HabitDatabase manages habits, checkins, notes, tasks, monotonic timestamps, and replaceSnapshot', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   const db = new HabitDatabase();
 
@@ -209,9 +219,9 @@ test('HabitDatabase manages habits, checkins, notes, tasks, monotonic timestamps
   assert.deepEqual(await db.getAllSnapshot(), replacement);
 });
 
-test('SessionManager remembers mode in localStorage and fails cleanly when Google OAuth is unconfigured', async (t) => {
+test('SessionManager remembers mode in localStorage and fails cleanly when Google OAuth is unconfigured', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   const session = new SessionManager();
   assert.equal(session.getRememberedMode(), null);
@@ -295,10 +305,10 @@ test('TrackerStore executes Guest CRUD lifecycle, backup export/import, and Driv
     // Export backup & import another snapshot into guest workspace
     const exported = await store.domain.exportBackup();
     assert.match(exported.filename, /^habits-backup-\d{4}-\d{2}-\d{2}\.bin$/);
-    const unpackedExport = SnapshotCodec.unpack(exported.bytes);
+    const unpackedExport = unpackSnapshot(exported.bytes);
     assert.equal(unpackedExport.habits.length, 1);
 
-    const extraBackupBytes = SnapshotCodec.pack({
+    const extraBackupBytes = packSnapshot({
       habits: [],
       checkins: [],
       notes: [],
@@ -352,7 +362,7 @@ test('TrackerStore executes Guest CRUD lifecycle, backup export/import, and Driv
     const mergedPrep: SyncPreparationResult = {
       status: 'needs-upload-confirm',
       mergedSnapshot: mergedSnap,
-      mergedBytes: SnapshotCodec.pack(mergedSnap),
+      mergedBytes: packSnapshot(mergedSnap),
       remoteFileId: 'remote-1',
       remoteVersion: '2',
       remoteModifiedTime: '2026-11-20T12:10:00Z',
@@ -402,7 +412,7 @@ test('TrackerStore executes Guest CRUD lifecycle, backup export/import, and Driv
           fileId,
           revisionId,
           snapshot: remoteOnlyHabit,
-          bytes: SnapshotCodec.pack(remoteOnlyHabit),
+          bytes: packSnapshot(remoteOnlyHabit),
           summary: {
             habitsCount: 1,
             checkinsCount: 0,
@@ -416,7 +426,7 @@ test('TrackerStore executes Guest CRUD lifecycle, backup export/import, and Driv
           fileId,
           revisionId,
           restoredSnapshot: remoteOnlyHabit,
-          restoredBytes: SnapshotCodec.pack(remoteOnlyHabit),
+          restoredBytes: packSnapshot(remoteOnlyHabit),
           summary: {
             habitsCount: 1,
             checkinsCount: 0,
@@ -469,9 +479,9 @@ test('TrackerStore executes Guest CRUD lifecycle, backup export/import, and Driv
   }
 });
 
-test('TrackerStore handles repeatable tasks, dateless goal scheduling, and UI state persistence', async (t) => {
+test('TrackerStore handles repeatable tasks, dateless goal scheduling, and UI state persistence', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   const store = new TrackerStore();
   try {
@@ -710,39 +720,34 @@ test('TodayBoard filters tasks by arbitrary status combinations and normalizes s
 
   // 'all' includes all non-deleted tasks across open + closed buckets
   assert.deepEqual(
-    TodayBoard.filterTasksByStatuses(tasks, today, 'all').map((t) => t.id),
+    filterTasksByStatuses(tasks, today, 'all').map((t) => t.id),
     ['t-1', 't-2', 't-3', 't-4', 't-5', 't-6', 't-7']
   );
 
   // Default open buckets include overdue, today, upcoming, nodate
   assert.deepEqual(
-    TodayBoard.filterTasksByStatuses(tasks, today, OPEN_TASK_BUCKETS).map((t) => t.id),
+    filterTasksByStatuses(tasks, today, OPEN_TASK_BUCKETS).map((t) => t.id),
     ['t-1', 't-2', 't-3', 't-4']
   );
 
   // Arbitrary combination: today + completed + not_done, filtered by search query
   assert.deepEqual(
-    TodayBoard.filterTasksByStatuses(tasks, today, ['today', 'completed', 'not_done']).map(
-      (t) => t.id
-    ),
+    filterTasksByStatuses(tasks, today, ['today', 'completed', 'not_done']).map((t) => t.id),
     ['t-2', 't-5', 't-6']
   );
   assert.deepEqual(
-    TodayBoard.filterTasksByStatuses(
-      tasks,
-      today,
-      ['today', 'completed', 'not_done'],
-      'important'
-    ).map((t) => t.id),
+    filterTasksByStatuses(tasks, today, ['today', 'completed', 'not_done'], 'important').map(
+      (t) => t.id
+    ),
     ['t-2', 't-5']
   );
 
   // Empty selection returns []
-  assert.deepEqual(TodayBoard.filterTasksByStatuses(tasks, today, []), []);
+  assert.deepEqual(filterTasksByStatuses(tasks, today, []), []);
 
   // Selecting all 7 buckets normalizes to 'all'
   assert.equal(
-    TodayBoard.normalizeStatusFilterSelection([
+    normalizeStatusFilterSelection([
       'overdue',
       'today',
       'upcoming',
@@ -753,14 +758,12 @@ test('TodayBoard filters tasks by arbitrary status combinations and normalizes s
     ]),
     'all'
   );
-  assert.deepEqual(TodayBoard.normalizeStatusFilterSelection(['today', 'invalid_key', 'today']), [
-    'today',
-  ]);
+  assert.deepEqual(normalizeStatusFilterSelection(['today', 'invalid_key', 'today']), ['today']);
 });
 
-test('TrackerStore persists History multi-habit filter, Tasks multi-status filter, and Tasks sort mode', async (t) => {
+test('TrackerStore persists History multi-habit filter, Tasks multi-status filter, and Tasks sort mode', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   const store = new TrackerStore();
   try {
@@ -828,9 +831,9 @@ test('TrackerStore persists History multi-habit filter, Tasks multi-status filte
   }
 });
 
-test('HabitDatabase and TrackerStore persist scheduleHistory scopes, preserve on rename, deduplicate, and reset on entire history', async (t) => {
+test('HabitDatabase and TrackerStore persist scheduleHistory scopes, preserve on rename, deduplicate, and reset on entire history', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   const db = new HabitDatabase();
   const day0 = 20750;
@@ -956,9 +959,9 @@ test('HabitDatabase and TrackerStore persist scheduleHistory scopes, preserve on
   }
 });
 
-test('HabitDatabase and TrackerStore support measured habits, stepped dailyTarget scopes, and +1/+5/manual logging', async (t) => {
+test('HabitDatabase and TrackerStore support measured habits, stepped dailyTarget scopes, and +1/+5/manual logging', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   const db = new HabitDatabase();
   const day0 = 20740;
@@ -1123,9 +1126,9 @@ test('HabitDatabase and TrackerStore support measured habits, stepped dailyTarge
   }
 });
 
-test('HabitDatabase and TrackerStore manage reminderSlots CRUD, habit reminderSlotIds, and deletion cleanup', async (t) => {
+test('HabitDatabase and TrackerStore manage reminderSlots CRUD, habit reminderSlotIds, and deletion cleanup', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   const db = new HabitDatabase();
 
@@ -1196,7 +1199,7 @@ test('HabitDatabase and TrackerStore manage reminderSlots CRUD, habit reminderSl
 
   await db.replaceSnapshot({ habits: [], checkins: [], notes: [], tasks: [] });
 
-  // TrackerStore integration: create/update/delete slots, task slots, repeatable prefill, & clear matching taskReminderSlotId
+  // TrackerStore integration: create/update/delete slots, task slots, & repeatable prefill
   const store = new TrackerStore();
   try {
     store.init();
@@ -1240,16 +1243,13 @@ test('HabitDatabase and TrackerStore manage reminderSlots CRUD, habit reminderSl
     assert.deepEqual(store.ui.taskDraftPrefill()?.reminderSlotIds, [slotA.id, slotB.id].sort());
     store.ui.closeTaskModal();
 
-    store.reminders.setTaskReminderSlotId(slotA.id);
-    assert.equal(store.reminders.reminderPrefs().taskReminderSlotId, slotA.id);
-
     await store.reminders.updateReminderSlot(slotA.id, { label: 'Focus', time: '09:00' });
     assert.equal(
       store.reminders.activeReminderSlots().find((s) => s.id === slotA.id)?.label,
       'Focus'
     );
 
-    // Deleting slotA removes it from activeReminderSlots, strips from Stretch and Weekly Review, and resets taskReminderSlotId -> null
+    // Deleting slotA removes it from activeReminderSlots and strips it from Stretch and Weekly Review
     await store.reminders.deleteReminderSlot(slotA.id);
     assert.deepEqual(
       store.reminders.activeReminderSlots().map((s) => s.id),
@@ -1263,15 +1263,14 @@ test('HabitDatabase and TrackerStore manage reminderSlots CRUD, habit reminderSl
       store.domain.snapshot().tasks.find((t) => t.id === reviewTask.id)?.reminderSlotIds,
       [slotB.id]
     );
-    assert.equal(store.reminders.reminderPrefs().taskReminderSlotId, null);
   } finally {
     store.dispose();
   }
 });
 
-test('TrackerStore persists UI preferences, handles corrupt localStorage, caches AdvancedAnalytics, and exports/imports backups', async (t) => {
+test('TrackerStore persists UI preferences, handles corrupt localStorage, caches AdvancedAnalytics, and exports/imports backups', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   // Seed corrupt / edge localStorage values before constructing TrackerStore
   env.storageMap.set('habits.timezone', 'Invalid/Zone');
@@ -1283,6 +1282,8 @@ test('TrackerStore persists UI preferences, handles corrupt localStorage, caches
   env.storageMap.set('habits.advancedNotesFilter', 'missed');
   env.storageMap.set('habits.tasksStatusFilter', 'invalid-json');
   env.storageMap.set('habits.tasksSortMode', 'due_desc');
+  env.storageMap.set('habits.todayHabitsSortMode', 'unfinished_first');
+  env.storageMap.set('habits.habitsSortMode', 'bogus_mode');
   env.storageMap.set('habits.reminders', '{broken');
 
   const store = new TrackerStore();
@@ -1296,6 +1297,8 @@ test('TrackerStore persists UI preferences, handles corrupt localStorage, caches
     assert.equal(store.filters.advancedNotesFilter(), 'missed');
     assert.deepEqual(store.filters.tasksStatusFilter(), [...OPEN_TASK_BUCKETS]);
     assert.equal(store.filters.tasksSortMode(), 'due_desc');
+    assert.equal(store.filters.todayHabitsSortMode(), 'unfinished_first');
+    assert.equal(store.filters.habitsSortMode(), 'default');
 
     store.init();
     store.auth.selectGuest();
@@ -1326,6 +1329,12 @@ test('TrackerStore persists UI preferences, handles corrupt localStorage, caches
     assert.deepEqual(store.filters.tasksStatusFilter(), ['completed']);
     store.filters.setTasksSortMode('title');
     assert.equal(store.filters.tasksSortMode(), 'title');
+    store.filters.setTodayHabitsSortMode('name');
+    assert.equal(store.filters.todayHabitsSortMode(), 'name');
+    assert.equal(env.storageMap.get('habits.todayHabitsSortMode'), 'name');
+    store.filters.setHabitsSortMode('rate_desc');
+    assert.equal(store.filters.habitsSortMode(), 'rate_desc');
+    assert.equal(env.storageMap.get('habits.habitsSortMode'), 'rate_desc');
 
     // Create two habits & verify historyHabitFilter normalization + reloadFromDb pruning
     await store.domain.saveHabit({
@@ -1370,7 +1379,7 @@ test('TrackerStore persists UI preferences, handles corrupt localStorage, caches
       notes: [],
       tasks: [],
     };
-    const imported = await store.domain.importBackup(SnapshotCodec.pack(extraSnap));
+    const imported = await store.domain.importBackup(packSnapshot(extraSnap));
     assert.ok(store.domain.snapshot().habits.some((h) => h.name === 'Imported Habit'));
     assert.deepEqual(imported, { importedHabits: 1, importedTasks: 0 });
   } finally {
@@ -1378,9 +1387,9 @@ test('TrackerStore persists UI preferences, handles corrupt localStorage, caches
   }
 });
 
-test('TrackerStore Google mode: auth, Drive sync, ConcurrentSyncError recovery, Revisions, and Calendar reminders', async (t) => {
+test('TrackerStore Google mode: auth, Drive sync, ConcurrentSyncError recovery, Revisions, and Calendar reminders', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   const prevDoc = (globalThis as Record<string, unknown>).document;
   const prevNav = (globalThis as Record<string, unknown>).navigator;
@@ -1415,7 +1424,7 @@ test('TrackerStore Google mode: auth, Drive sync, ConcurrentSyncError recovery, 
     configurable: true,
     writable: true,
   });
-  t.after(() => {
+  onTestFinished(() => {
     if (prevDoc === undefined) delete (globalThis as Record<string, unknown>).document;
     else Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true });
     if (prevNav === undefined) delete (globalThis as Record<string, unknown>).navigator;
@@ -1497,7 +1506,6 @@ test('TrackerStore Google mode: auth, Drive sync, ConcurrentSyncError recovery, 
           settings: {
             timeZone: 'Europe/Paris',
             timeZoneUpdatedAt: Date.now() + 1000,
-            taskReminderSlotId: null,
             horizonDays: 7,
             calendarEnabled: true,
             calendarId: 'cal-remote-1',
@@ -1775,9 +1783,9 @@ test('TrackerStore Google mode: auth, Drive sync, ConcurrentSyncError recovery, 
   }
 });
 
-test('TrackerStore handles Drive revision errors, calendar confirmation errors, and task deletion', async (t) => {
+test('TrackerStore handles Drive revision errors, calendar confirmation errors, and task deletion', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   let failRevisions = false;
   let failInspect = false;
@@ -1955,9 +1963,9 @@ test('TrackerStore handles Drive revision errors, calendar confirmation errors, 
   }
 });
 
-test('HabitDatabase v5 manages settings, atomic deleteReminderSlot, Habit.badge, UUID keys, and deleteAllData', async (t) => {
+test('HabitDatabase v5 manages settings, atomic deleteReminderSlot, Habit.badge, UUID keys, and deleteAllData', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   const db = new HabitDatabase();
   const idb = await db.open();
@@ -1970,14 +1978,19 @@ test('HabitDatabase v5 manages settings, atomic deleteReminderSlot, Habit.badge,
   assert.equal(idb.objectStoreNames.contains('settings'), true);
 
   const slot = await db.createReminderSlot({
-    id: 'slot-task-default',
+    id: 'slot-task-check',
     label: 'Evening',
     time: '19:00',
+  });
+  const taskWithSlot = await db.createTask({
+    title: 'Check slots',
+    note: '',
+    dueDay: 20700,
+    reminderSlotIds: [slot.id],
   });
   await db.updateSettings(() => ({
     timeZone: 'America/New_York',
     timeZoneUpdatedAt: 1000,
-    taskReminderSlotId: slot.id,
     horizonDays: 5,
     calendarEnabled: true,
     calendarId: 'cal-db-1',
@@ -1987,12 +2000,14 @@ test('HabitDatabase v5 manages settings, atomic deleteReminderSlot, Habit.badge,
 
   let snap = await db.getAllSnapshot();
   assert.equal(snap.settings?.timeZone, 'America/New_York');
-  assert.equal(snap.settings?.taskReminderSlotId, slot.id);
+  assert.deepEqual(snap.tasks.find((t) => t.id === taskWithSlot.id)?.reminderSlotIds, [slot.id]);
 
   await db.deleteReminderSlot(slot.id);
   snap = await db.getAllSnapshot();
-  assert.equal(snap.settings?.taskReminderSlotId, null);
-  assert.ok((snap.settings?.remindersUpdatedAt ?? 0) > 2000);
+  assert.equal(
+    'reminderSlotIds' in (snap.tasks.find((t) => t.id === taskWithSlot.id) ?? {}),
+    false
+  );
 
   // Habit badges and UUID generation
   const created = await db.createHabit({
@@ -2026,9 +2041,9 @@ test('HabitDatabase v5 manages settings, atomic deleteReminderSlot, Habit.badge,
   assert.equal(afterClear.settings, undefined);
 });
 
-test('TrackerStore.clearAllData wipes local IDB & preferences in Guest mode, switches to Entry when keeping Drive, or wipes Drive + Calendar when requested', async (t) => {
+test('TrackerStore.clearAllData wipes local IDB & preferences in Guest mode, switches to Entry when keeping Drive, or wipes Drive + Calendar when requested', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   // 1. Guest mode clear wipes IDB, localStorage preferences, and resets UI state
   env.storageMap.set('habits.timezone', 'Europe/Paris');
@@ -2200,9 +2215,9 @@ test('TrackerStore.clearAllData wipes local IDB & preferences in Guest mode, swi
   }
 });
 
-test('TrackerStore serializes all mutations via unified queue and uses post-write updates without getAllSnapshot', async (t) => {
+test('TrackerStore serializes all mutations via unified queue and uses post-write updates without getAllSnapshot', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   const db = new HabitDatabase();
   let getAllSnapshotCalls = 0;
@@ -2289,9 +2304,9 @@ test('TrackerStore serializes all mutations via unified queue and uses post-writ
   }
 });
 
-test('TrackerStore rolls back optimistic settings when updateSettings fails in IndexedDB', async (t) => {
+test('TrackerStore rolls back optimistic settings when updateSettings fails in IndexedDB', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   const db = new HabitDatabase();
   const store = new TrackerStore({ db });
@@ -2317,26 +2332,26 @@ test('TrackerStore rolls back optimistic settings when updateSettings fails in I
   }
 });
 
-test('RuntimeProfiler stays zero-overhead when OFF and records stats cleanly when ON', (t) => {
+test('RuntimeProfiler stays zero-overhead when OFF and records stats cleanly when ON', () => {
   const env = installTestGlobals();
-  t.after(() => {
-    RuntimeProfiler.setEnabled(false);
-    RuntimeProfiler.reset();
+  onTestFinished(() => {
+    setProfilerEnabled(false);
+    resetProfiler();
     env.restore();
   });
 
-  RuntimeProfiler.setEnabled(false);
-  RuntimeProfiler.reset();
-  assert.equal(RuntimeProfiler.enabled, false);
-  RuntimeProfiler.record('write.toggleCheckin', 12.34);
-  assert.equal(RuntimeProfiler.getSnapshot().stats.length, 0);
-  assert.equal(RuntimeProfiler.getSnapshot().recent.length, 0);
+  setProfilerEnabled(false);
+  resetProfiler();
+  assert.equal(isProfilerEnabled(), false);
+  recordProfilerMetric('write.toggleCheckin', 12.34);
+  assert.equal(getProfilerSnapshot().stats.length, 0);
+  assert.equal(getProfilerSnapshot().recent.length, 0);
 
-  RuntimeProfiler.setEnabled(true);
-  assert.equal(RuntimeProfiler.enabled, true);
-  RuntimeProfiler.record('write.toggleCheckin', 5);
-  RuntimeProfiler.record('write.toggleCheckin', 15);
-  const snap = RuntimeProfiler.getSnapshot();
+  setProfilerEnabled(true);
+  assert.equal(isProfilerEnabled(), true);
+  recordProfilerMetric('write.toggleCheckin', 5);
+  recordProfilerMetric('write.toggleCheckin', 15);
+  const snap = getProfilerSnapshot();
   assert.equal(snap.stats.length, 1);
   assert.equal(snap.stats[0].metric, 'write.toggleCheckin');
   assert.equal(snap.stats[0].count, 2);
@@ -2344,13 +2359,13 @@ test('RuntimeProfiler stays zero-overhead when OFF and records stats cleanly whe
   assert.equal(snap.stats[0].avgMs, 10);
   assert.equal(snap.stats[0].maxMs, 15);
 
-  RuntimeProfiler.reset();
-  assert.equal(RuntimeProfiler.getSnapshot().stats.length, 0);
+  resetProfiler();
+  assert.equal(getProfilerSnapshot().stats.length, 0);
 });
 
-test('DriveSyncSlice preserves concurrent local mutations made while prepareSync or confirmUploadSync is in flight', async (t) => {
+test('DriveSyncSlice preserves concurrent local mutations made while prepareSync or confirmUploadSync is in flight', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   const db = new HabitDatabase();
   const mockSession = {
@@ -2427,7 +2442,7 @@ test('DriveSyncSlice preserves concurrent local mutations made while prepareSync
         return {
           status: 'up-to-date',
           mergedSnapshot: localSnapshot,
-          mergedBytes: SnapshotCodec.pack(localSnapshot),
+          mergedBytes: packSnapshot(localSnapshot),
           remoteFileId: 'remote-1',
           remoteVersion: '1',
           remoteModifiedTime: '2026-11-25T10:00:00Z',
@@ -2445,9 +2460,9 @@ test('DriveSyncSlice preserves concurrent local mutations made while prepareSync
       const merged =
         prepareMode === 'race-up-to-date'
           ? localSnapshot
-          : SnapshotMerger.merge(localSnapshot, remoteSnapshot);
-      const localBytes = SnapshotCodec.pack(localSnapshot);
-      const mergedBytes = SnapshotCodec.pack(merged);
+          : mergeSnapshots(localSnapshot, remoteSnapshot);
+      const localBytes = packSnapshot(localSnapshot);
+      const mergedBytes = packSnapshot(merged);
       const localChanged =
         !localBytes.every((b, idx) => mergedBytes[idx] === b) ||
         localBytes.length !== mergedBytes.length;
@@ -2562,9 +2577,9 @@ test('DriveSyncSlice preserves concurrent local mutations made while prepareSync
   }
 });
 
-test('TrackerStore maintains exact store === IndexedDB invariant across randomized mixed operations', async (t) => {
+test('TrackerStore maintains exact store === IndexedDB invariant across randomized mixed operations', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   const db = new HabitDatabase();
   let getAllSnapshotCalls = 0;
@@ -2611,62 +2626,122 @@ test('TrackerStore maintains exact store === IndexedDB invariant across randomiz
       }
     };
 
+    const readAllViews = async () => {
+      const prevTab = store.filters.activeTab();
+      const prevSub = store.filters.historySubTab();
+
+      store.filters.setActiveTab('today');
+      const todayData = structuredClone(store.views.todayData());
+
+      store.filters.setActiveTab('habits');
+      const habitsData = structuredClone(store.views.habitsData());
+
+      store.filters.setActiveTab('tasks');
+      const tasksData = structuredClone(store.views.tasksData());
+
+      store.filters.setActiveTab('history');
+      store.filters.setHistorySubTab('charts');
+      await new Promise((r) => setTimeout(r, 20));
+      const historySummary = structuredClone(store.views.historySummary());
+      const chartsReport = structuredClone(store.views.chartsReport());
+
+      store.filters.setHistorySubTab('advanced');
+      await new Promise((r) => setTimeout(r, 20));
+      const advancedReport = structuredClone(store.views.advancedReport());
+
+      store.filters.setHistorySubTab(prevSub);
+      store.filters.setActiveTab(prevTab);
+      return { todayData, habitsData, tasksData, historySummary, chartsReport, advancedReport };
+    };
+
     const today = store.filters.todayDay();
     const colors = ['#3B82F6', '#22C55E', '#A855F7', '#F59E0B'];
     const zones = ['UTC', 'America/New_York', 'Europe/Berlin', 'Asia/Tokyo'];
+    const badges = [
+      { kind: 'none' as const },
+      { kind: 'icon' as const, id: 'run' as const },
+      { kind: 'icon' as const, id: 'book' as const },
+      { kind: 'emoji' as const, value: '💧' },
+    ];
+    const trackedHabitIds = new Set<string>();
 
     // Seed initial entities so all branches activate early
-    await store.domain.saveHabit({
+    const seedFixed = await store.domain.saveHabit({
       name: 'Seed Fixed',
       color: '#3B82F6',
+      badge: { kind: 'icon', id: 'run' },
       weekdays: 0x7f,
       startDay: today - 14,
     });
-    await store.domain.saveHabit({
+    const seedMeasured = await store.domain.saveHabit({
       name: 'Seed Measured',
       color: '#22C55E',
+      badge: { kind: 'emoji', value: '⏱️' },
       weekdays: 0x7f,
       dailyTarget: 10,
       unit: 'min',
       startDay: today - 14,
     });
+    trackedHabitIds.add(seedFixed.id);
+    trackedHabitIds.add(seedMeasured.id);
     await store.domain.createReminderSlot({ label: 'Morning', time: '08:00' });
     await store.domain.quickAddTask('Seed Task', today);
 
-    for (let step = 0; step < 80; step += 1) {
+    for (let step = 0; step < 90; step += 1) {
       const pendingOps: Promise<unknown>[] = [];
       const burstSize = step % 5 === 0 ? 3 : 1;
 
       for (let b = 0; b < burstSize; b += 1) {
         const snap = store.domain.snapshot();
+        const activeSlots = (snap.reminderSlots ?? []).filter((s) => s.deletedAt === null);
+        const pickSlotIds = (): string[] => {
+          if (activeSlots.length === 0 || rand() < 0.45) return [];
+          const count = randInt(1, Math.min(2, activeSlots.length));
+          const chosen: string[] = [];
+          for (let i = 0; i < count; i += 1) {
+            chosen.push(pick(activeSlots).id);
+          }
+          return chosen;
+        };
         const op = randInt(0, 12);
 
         if (op === 0 || snap.habits.length === 0) {
           const isMeasured = rand() < 0.4;
           pendingOps.push(
-            store.domain.saveHabit({
-              name: `Habit ${step}-${b}`,
-              color: pick(colors),
-              weekdays: randInt(1, 127),
-              weeklyTarget: isMeasured || rand() < 0.5 ? null : randInt(2, 6),
-              dailyTarget: isMeasured ? randInt(5, 30) : null,
-              unit: isMeasured ? 'min' : null,
-              startDay: today - randInt(0, 20),
-            })
+            store.domain
+              .saveHabit({
+                name: `Habit ${step}-${b}`,
+                color: pick(colors),
+                badge: pick(badges),
+                weekdays: randInt(1, 127),
+                weeklyTarget: isMeasured || rand() < 0.5 ? null : randInt(2, 6),
+                dailyTarget: isMeasured ? randInt(5, 30) : null,
+                unit: isMeasured ? 'min' : null,
+                reminderSlotIds: pickSlotIds(),
+                startDay: today - randInt(0, 20),
+              })
+              .then((created) => {
+                trackedHabitIds.add(created.id);
+              })
           );
         } else if (op === 1) {
           const h = pick(snap.habits);
+          // Explicitly allow flipping between measured and check-off + stripping badge/slots
+          const nextMeasured = rand() < 0.5;
+          const applyAll = rand() < 0.5;
           pendingOps.push(
             store.domain.saveHabit(
               {
                 name: `${h.name} *`,
                 color: pick(colors),
+                badge: pick(badges),
                 weekdays: randInt(1, 127),
-                weeklyTarget: h.dailyTarget ? null : rand() < 0.5 ? null : randInt(1, 5),
-                dailyTarget: h.dailyTarget ? randInt(5, 40) : null,
-                unit: h.dailyTarget ? 'pts' : null,
+                weeklyTarget: nextMeasured || rand() < 0.5 ? null : randInt(1, 5),
+                dailyTarget: nextMeasured ? randInt(5, 40) : null,
+                unit: nextMeasured ? (rand() < 0.7 ? 'pts' : null) : null,
+                reminderSlotIds: pickSlotIds(),
                 startDay: h.startDay,
-                scheduleApplyScope: rand() < 0.5 ? 'all' : 'from_day',
+                scheduleApplyScope: applyAll ? 'all' : 'from_day',
                 scheduleEffectiveFromDay: today - randInt(0, 5),
               },
               h.id
@@ -2715,8 +2790,9 @@ test('TrackerStore maintains exact store === IndexedDB invariant across randomiz
                 {
                   title: `${tItem.title} edited`,
                   note: `n-${step}`,
-                  dueDay: tItem.dueDay,
+                  dueDay: rand() < 0.2 ? null : tItem.dueDay,
                   repeatable: !tItem.repeatable,
+                  reminderSlotIds: pickSlotIds(),
                   status: pick(['open', 'done', 'not_done', 'archived']),
                 },
                 tItem.id
@@ -2726,7 +2802,6 @@ test('TrackerStore maintains exact store === IndexedDB invariant across randomiz
             pendingOps.push(store.domain.deleteTask(tItem.id));
           }
         } else if (op === 10) {
-          const activeSlots = (snap.reminderSlots ?? []).filter((s) => s.deletedAt === null);
           if (activeSlots.length === 0 || rand() < 0.45) {
             pendingOps.push(
               store.domain.createReminderSlot({
@@ -2745,33 +2820,111 @@ test('TrackerStore maintains exact store === IndexedDB invariant across randomiz
             pendingOps.push(store.domain.deleteReminderSlot(pick(activeSlots).id));
           }
         } else {
-          pendingOps.push(
-            store.domain.updateSettings((cur) => ({
-              horizonDays: randInt(1, 7),
-              timeZone: pick(zones),
-              timeZoneUpdatedAt: cur.timeZoneUpdatedAt + 1,
-              remindersUpdatedAt: cur.remindersUpdatedAt + 1,
-            }))
-          );
+          // Alternate between non-default updates and resetting to defaults
+          if (rand() < 0.25) {
+            pendingOps.push(
+              store.domain.updateSettings(() => ({
+                timeZone: 'UTC',
+                timeZoneUpdatedAt: 0,
+                horizonDays: 3,
+                calendarEnabled: false,
+                calendarId: null,
+                calendarTimeZone: null,
+                remindersUpdatedAt: 0,
+              }))
+            );
+          } else {
+            pendingOps.push(
+              store.domain.updateSettings((cur) => ({
+                horizonDays: randInt(1, 7),
+                timeZone: pick(zones),
+                calendarEnabled: rand() < 0.5,
+                timeZoneUpdatedAt: cur.timeZoneUpdatedAt + 1,
+                remindersUpdatedAt: cur.remindersUpdatedAt + 1,
+              }))
+            );
+          }
         }
       }
 
       await Promise.all(pendingOps);
-      if (step % 10 === 9) {
+      if (step % 15 === 14) {
         await assertStoreMatchesDb();
       }
     }
 
     await assertStoreMatchesDb();
+    // All Phase 1 incremental updates ran with zero full snapshot reloads
     assert.equal(getAllSnapshotCalls, 1);
+
+    // Phase 1b: reactive view selectors after incremental mutations match a clean reloadFromDb()
+    const viewsBeforeReload = await readAllViews();
+    await store.domain.reloadFromDb();
+    const viewsAfterReload = await readAllViews();
+    assert.deepEqual(viewsBeforeReload, viewsAfterReload);
+
+    // Phase 2: interleave full-snapshot sync/backup operations, settings write error rollback, and clearLocalDatabase
+    const importedSnap: DomainSnapshot = {
+      habits: [
+        {
+          id: 'h-imported-1',
+          name: 'Imported Habit',
+          color: '#A855F7',
+          badge: { kind: 'icon', id: 'book' },
+          weekdays: 127,
+          weeklyTarget: null,
+          dailyTarget: 20,
+          unit: 'pages',
+          startDay: today - 7,
+          archivedAt: null,
+          createdAt: 500,
+          updatedAt: 500,
+        },
+      ],
+      checkins: [
+        { habitId: 'h-imported-1', dayIndex: today, done: false, value: 10, updatedAt: 550 },
+      ],
+      notes: [],
+      tasks: [],
+    };
+    trackedHabitIds.add('h-imported-1');
+    await store.domain.importBackup(packSnapshot(importedSnap));
+    await assertStoreMatchesDb();
+
+    // Concurrent optimistic updateSettings failure while other mutations run
+    const origUpdateSettings = db.updateSettings.bind(db);
+    db.updateSettings = () => Promise.reject(new Error('Injected settings write failure'));
+    const failedSettingsOp: Promise<unknown> = store.domain
+      .updateSettings(() => ({ horizonDays: 6 }))
+      .catch((e: unknown) => e);
+    const concurrentCheckinOp = store.domain.incrementCheckinValue('h-imported-1', today, 5);
+    const [errResult] = await Promise.all([failedSettingsOp, concurrentCheckinOp]);
+    assert.match(String(errResult), /Injected settings write failure/);
+    db.updateSettings = origUpdateSettings;
+    await assertStoreMatchesDb();
+
+    // commitSyncedSnapshotIfUnchanged + replaceSyncedSnapshot + clearLocalDatabase
+    const { epoch, snapshot: readSnap } = await store.domain.readSnapshotWithEpoch();
+    const committed = await store.domain.commitSyncedSnapshotIfUnchanged(epoch, readSnap);
+    assert.equal(committed, true);
+    await assertStoreMatchesDb();
+
+    await store.domain.clearLocalDatabase();
+    await assertStoreMatchesDb();
+    for (const hid of trackedHabitIds) {
+      assert.deepEqual(store.domain.getHabitCheckins(hid), []);
+    }
+    const viewsAfterClear = await readAllViews();
+    await store.domain.reloadFromDb();
+    assert.deepEqual(viewsAfterClear, await readAllViews());
   } finally {
     store.dispose();
   }
 });
 
-test('TrackerStore executes automatic Drive sync lifecycle, empty-snapshot skip, visibility flush, error handling, toggle, and quiet Calendar sync', async (t) => {
+test('TrackerStore executes automatic Drive sync lifecycle, empty-snapshot skip, visibility flush, error handling, toggle, and quiet Calendar sync', async () => {
   const env = installTestGlobals();
-  t.after(env.restore);
+  onTestFinished(env.restore);
 
   const prevDoc = (globalThis as Record<string, unknown>).document;
   const docListeners = new Map<string, Array<() => void>>();
@@ -2820,7 +2973,7 @@ test('TrackerStore executes automatic Drive sync lifecycle, empty-snapshot skip,
     configurable: true,
     writable: true,
   });
-  t.after(() => {
+  onTestFinished(() => {
     if (prevDoc === undefined) delete (globalThis as Record<string, unknown>).document;
     else Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true });
   });
@@ -2891,7 +3044,7 @@ test('TrackerStore executes automatic Drive sync lifecycle, empty-snapshot skip,
         remoteModifiedTime: null,
         localChanged: false,
         mergedSnapshot: local,
-        mergedBytes: SnapshotCodec.pack(local),
+        mergedBytes: packSnapshot(local),
         summary: {
           habitsCount: local.habits.length,
           checkinsCount: local.checkins.length,
@@ -3082,6 +3235,51 @@ test('TrackerStore executes automatic Drive sync lifecycle, empty-snapshot skip,
     await new Promise((r) => setTimeout(r, 25));
     assert.equal(store.drive.pendingSync(), null);
     assert.equal(store.drive.dirty(), false);
+  } finally {
+    store.dispose();
+  }
+});
+
+test('TrackerStore persists Today and Habits sort modes and resetPreferencesToDefaults clears them', async () => {
+  const env = installTestGlobals();
+  onTestFinished(env.restore);
+
+  const store = new TrackerStore();
+  try {
+    store.init();
+    store.auth.selectGuest();
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(store.filters.todayHabitsSortMode(), 'default');
+    assert.equal(store.filters.habitsSortMode(), 'default');
+
+    store.filters.setTodayHabitsSortMode('unfinished_first');
+    store.filters.setHabitsSortMode('rate_desc');
+    assert.equal(store.filters.todayHabitsSortMode(), 'unfinished_first');
+    assert.equal(store.filters.habitsSortMode(), 'rate_desc');
+    assert.equal(env.storageMap.get('habits.todayHabitsSortMode'), 'unfinished_first');
+    assert.equal(env.storageMap.get('habits.habitsSortMode'), 'rate_desc');
+
+    const restored = new TrackerStore();
+    try {
+      restored.init();
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(restored.filters.todayHabitsSortMode(), 'unfinished_first');
+      assert.equal(restored.filters.habitsSortMode(), 'rate_desc');
+
+      restored.filters.setTodayHabitsSortMode('reminder_time');
+      restored.filters.setHabitsSortMode('newest');
+      assert.equal(restored.filters.todayHabitsSortMode(), 'reminder_time');
+      assert.equal(restored.filters.habitsSortMode(), 'newest');
+
+      restored.filters.resetPreferencesToDefaults();
+      assert.equal(restored.filters.todayHabitsSortMode(), 'default');
+      assert.equal(restored.filters.habitsSortMode(), 'default');
+      assert.equal(env.storageMap.has('habits.todayHabitsSortMode'), false);
+      assert.equal(env.storageMap.has('habits.habitsSortMode'), false);
+    } finally {
+      restored.dispose();
+    }
   } finally {
     store.dispose();
   }

@@ -1,5 +1,5 @@
 import { JSX, Show, createEffect, createSignal, on, untrack } from 'solid-js';
-import { HabitSchedule } from '../../utils/habit-schedule';
+import { formatHabitNumericValue } from '../../utils/habit-schedule';
 import { CheckIcon } from '../Icons';
 
 interface MeasuredQuickControlsProps {
@@ -13,8 +13,7 @@ interface MeasuredQuickControlsProps {
 }
 
 export function MeasuredQuickControls(props: MeasuredQuickControlsProps): JSX.Element {
-  const formattedPropValue = () =>
-    props.value > 0 ? HabitSchedule.formatNumericValue(props.value) : '';
+  const formattedPropValue = () => (props.value > 0 ? formatHabitNumericValue(props.value) : '');
 
   const [draft, setDraft] = createSignal(formattedPropValue());
   const [focused, setFocused] = createSignal(false);

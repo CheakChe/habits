@@ -1,8 +1,16 @@
 import { Habit, HabitCheckin } from '../../types/domain';
 import { CivilCalendar } from '../civil-calendar';
-import { HabitSchedule } from '../habit-schedule';
-import { StreakCalculator } from '../streak-calculator';
+import {
+  getHabitCheckinValueForDay,
+  getHabitScheduleAtDay,
+  getHabitScheduleSegmentsInRange,
+  getHabitScheduleTimeline,
+  hasHabitDailyTarget,
+  isHabitCheckinDoneForDay,
+} from '../habit-schedule';
+import { calculateHabitStreaks, calculateWeeklyProgress } from '../streaks/habit-metrics';
 import { groupCheckinsByHabit } from '../streaks/helpers';
+import { computePeriodDayStats } from '../streaks/period-stats';
 import { describeScheduleVersion, getHourInTimeZone } from './shared';
 import {
   AtRiskHabitItem,
@@ -33,11 +41,11 @@ export function computeBounceBack(
 
       // Evaluate scheduled occurrences chronologically (for fixed-schedule segments)
       // and week outcomes for flexible segments.
-      const latestSched = HabitSchedule.getAtDay(habit, effEnd);
+      const latestSched = getHabitScheduleAtDay(habit, effEnd);
       if (latestSched.weeklyTarget === null) {
         let prevWasMiss = false;
         for (let d = effStart; d <= effEnd; d++) {
-          const sched = HabitSchedule.getAtDay(habit, d);
+          const sched = getHabitScheduleAtDay(habit, d);
           if (sched.weeklyTarget !== null) continue;
           if (!CivilCalendar.isScheduled(sched.weekdays, d)) continue;
           const isDone = doneSet.has(d);
@@ -63,7 +71,7 @@ export function computeBounceBack(
           const wFullEnd = ws + 6;
           if (ws === CivilCalendar.startOfWeek(todayDay) && todayDay < wFullEnd) {
             // Ongoing current week
-            const wk = StreakCalculator.calculateWeeklyProgress(
+            const wk = calculateWeeklyProgress(
               habit,
               Array.from(doneSet).map((dayIndex) => ({
                 habitId: habit.id,
@@ -79,7 +87,7 @@ export function computeBounceBack(
             break;
           }
           const wStart = Math.max(habit.startDay, ws);
-          const sched = HabitSchedule.getAtDay(habit, wFullEnd);
+          const sched = getHabitScheduleAtDay(habit, wFullEnd);
           if (sched.weeklyTarget === null) continue;
           const eligibleMask = sched.weekdays & 0x7f || 0x7f;
           const eligibleDays = CivilCalendar.countScheduledInRange(eligibleMask, wStart, wFullEnd);
@@ -131,7 +139,7 @@ export function computeAtRiskHabits(
     if (endDay < effStart) continue;
     const habitCheckins = checkinsByHabit.get(habit.id) ?? [];
 
-    const recentMetrics = StreakCalculator.calculate(
+    const recentMetrics = calculateHabitStreaks(
       habit,
       habitCheckins,
       Math.max(effStart, recentStart),
@@ -142,7 +150,7 @@ export function computeAtRiskHabits(
     let baselineRate: number | null = null;
     let dropPct: number | null = null;
     if (recentStart - 1 >= effStart) {
-      const baseMetrics = StreakCalculator.calculate(
+      const baseMetrics = calculateHabitStreaks(
         habit,
         habitCheckins,
         effStart,
@@ -158,10 +166,10 @@ export function computeAtRiskHabits(
     // Count trailing consecutive scheduled misses
     let consecutiveMisses = 0;
     const doneSet = doneByHabit.get(habit.id) ?? new Set<number>();
-    const latestSched = HabitSchedule.getAtDay(habit, endDay);
+    const latestSched = getHabitScheduleAtDay(habit, endDay);
     if (latestSched.weeklyTarget === null) {
       for (let d = endDay; d >= effStart; d--) {
-        const sc = HabitSchedule.getAtDay(habit, d);
+        const sc = getHabitScheduleAtDay(habit, d);
         if (sc.weeklyTarget !== null) break;
         if (!CivilCalendar.isScheduled(sc.weekdays, d)) continue;
         if (!doneSet.has(d)) {
@@ -207,7 +215,7 @@ export function computeHabitWeekdayMatrix(
   for (const habit of habits) {
     const effStart = Math.max(habit.startDay, startDay);
     if (endDay < effStart) continue;
-    const latestSched = HabitSchedule.getAtDay(habit, endDay);
+    const latestSched = getHabitScheduleAtDay(habit, endDay);
     const isFlexible = latestSched.weeklyTarget !== null;
     const doneSet = doneByHabit.get(habit.id) ?? new Set<number>();
     const habitCheckins = checkinsByHabit.get(habit.id) ?? [];
@@ -217,7 +225,7 @@ export function computeHabitWeekdayMatrix(
     let allowedWeekdaysMask = 0;
 
     if (isFlexible) {
-      const segments = HabitSchedule.getSegmentsInRange(habit, effStart, endDay);
+      const segments = getHabitScheduleSegmentsInRange(habit, effStart, endDay);
       for (const seg of segments) {
         if (seg.weeklyTarget !== null) {
           allowedWeekdaysMask |= seg.weekdays & 0x7f || 0x7f;
@@ -242,13 +250,7 @@ export function computeHabitWeekdayMatrix(
         }
       }
     } else {
-      const dayStats = StreakCalculator.getPeriodDayStats(
-        [habit],
-        habitCheckins,
-        effStart,
-        endDay,
-        todayDay
-      );
+      const dayStats = computePeriodDayStats([habit], habitCheckins, effStart, endDay, todayDay);
       for (let d = effStart; d <= endDay; d++) {
         const entry = dayStats.get(d);
         if (!entry) continue;
@@ -258,7 +260,7 @@ export function computeHabitWeekdayMatrix(
       }
     }
 
-    const overall = StreakCalculator.calculate(
+    const overall = calculateHabitStreaks(
       habit,
       habitCheckins,
       effStart,
@@ -302,7 +304,7 @@ export function computeFlexibleInsight(
   todayDay: number
 ): FlexibleHabitsInsight | null {
   const flexHabits = habits.filter((h) => {
-    const latest = HabitSchedule.getAtDay(h, Math.max(h.startDay, endDay));
+    const latest = getHabitScheduleAtDay(h, Math.max(h.startDay, endDay));
     return latest.weeklyTarget !== null;
   });
 
@@ -334,7 +336,7 @@ export function computeFlexibleInsight(
       const wFullStart = Math.max(habit.startDay, ws);
       const wFullEnd = Math.min(ws + 6, todayDay);
       if (wFullEnd < wFullStart) continue;
-      const sc = HabitSchedule.getAtDay(habit, wFullEnd);
+      const sc = getHabitScheduleAtDay(habit, wFullEnd);
       if (sc.weeklyTarget === null) continue;
       const eligibleMask = sc.weekdays & 0x7f || 0x7f;
       const eligible = CivilCalendar.countScheduledInRange(eligibleMask, wFullStart, ws + 6);
@@ -380,7 +382,7 @@ export function computeMeasuredIntensity(
   const out: MeasuredIntensityItem[] = [];
   const checkinsByHabit = preGrouped ?? groupCheckinsByHabit(checkins);
   for (const habit of habits) {
-    if (!HabitSchedule.hasAnyDailyTarget(habit)) continue;
+    if (!hasHabitDailyTarget(habit)) continue;
     const effStart = Math.max(habit.startDay, startDay);
     if (endDay < effStart) continue;
     const habitCheckins = checkinsByHabit.get(habit.id) ?? [];
@@ -396,7 +398,7 @@ export function computeMeasuredIntensity(
       if (c.dayIndex < effStart || c.dayIndex > endDay) {
         continue;
       }
-      const val = HabitSchedule.getCheckinValueForDay(habit, c, c.dayIndex);
+      const val = getHabitCheckinValueForDay(habit, c, c.dayIndex);
       if (val <= 0) continue;
 
       if (val > bestDayValue) {
@@ -404,7 +406,7 @@ export function computeMeasuredIntensity(
         bestDayIndex = c.dayIndex;
       }
 
-      const target = HabitSchedule.getAtDay(habit, c.dayIndex).dailyTarget;
+      const target = getHabitScheduleAtDay(habit, c.dayIndex).dailyTarget;
       if (target === null) {
         exactDays += 1;
         continue;
@@ -447,7 +449,7 @@ export function computeScheduleImpacts(
   const out: ScheduleImpactItem[] = [];
   const checkinsByHabit = preGrouped ?? groupCheckinsByHabit(checkins);
   for (const habit of habits) {
-    const timeline = HabitSchedule.getTimeline(habit);
+    const timeline = getHabitScheduleTimeline(habit);
     if (timeline.length <= 1) continue;
     const habitCheckins = checkinsByHabit.get(habit.id) ?? [];
 
@@ -466,14 +468,8 @@ export function computeScheduleImpacts(
 
       if (beforeEnd < beforeStart || afterEnd < afterStart) continue;
 
-      const beforeM = StreakCalculator.calculate(
-        habit,
-        habitCheckins,
-        beforeStart,
-        beforeEnd,
-        false
-      );
-      const afterM = StreakCalculator.calculate(
+      const beforeM = calculateHabitStreaks(habit, habitCheckins, beforeStart, beforeEnd, false);
+      const afterM = calculateHabitStreaks(
         habit,
         habitCheckins,
         afterStart,
@@ -541,7 +537,7 @@ export function computeLoggingDiscipline(
     if (!targetHabitIds.has(c.habitId)) continue;
     if (c.dayIndex < startDay || c.dayIndex > endDay) continue;
     const habit = habitById.get(c.habitId);
-    if (!habit || !HabitSchedule.isCheckinDoneForDay(habit, c, c.dayIndex)) continue;
+    if (!habit || !isHabitCheckinDoneForDay(habit, c, c.dayIndex)) continue;
 
     totalDoneCheckins += 1;
     const loggedDay = CivilCalendar.fromTimestamp(c.updatedAt, timeZone);

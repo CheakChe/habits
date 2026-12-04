@@ -1,20 +1,77 @@
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/App';
-import { AdvancedAnalytics } from '../../src/utils/advanced-analytics';
-import { ChartsAnalytics } from '../../src/utils/charts-analytics';
-import { RuntimeProfiler } from '../../src/utils/profiler';
-import { StreakCalculator } from '../../src/utils/streak-calculator';
-import { TodayBoard } from '../../src/utils/today-board';
+import {
+  getProfilerSnapshot,
+  isProfilerEnabled,
+  resetProfiler,
+  setProfilerEnabled,
+} from '../../src/utils/profiler';
 import { FakeIndexedDBFactory } from '../helpers/fake-indexeddb';
+
+const { advancedSpy, chartsSpy, todayHabitsSpy, todayNoDateSpy, tasksSpy } = vi.hoisted(() => ({
+  advancedSpy: vi.fn(),
+  chartsSpy: vi.fn(),
+  todayHabitsSpy: vi.fn(),
+  todayNoDateSpy: vi.fn(),
+  tasksSpy: vi.fn(),
+}));
+
+vi.mock('../../src/utils/advanced-analytics', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/utils/advanced-analytics')>();
+  return {
+    ...actual,
+    computeAdvancedAnalytics: (...args: Parameters<typeof actual.computeAdvancedAnalytics>) => {
+      advancedSpy(...args);
+      return actual.computeAdvancedAnalytics(...args);
+    },
+  };
+});
+
+vi.mock('../../src/utils/charts-analytics', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/utils/charts-analytics')>();
+  return {
+    ...actual,
+    computePerfectDaysSummary: (...args: Parameters<typeof actual.computePerfectDaysSummary>) => {
+      chartsSpy(...args);
+      return actual.computePerfectDaysSummary(...args);
+    },
+  };
+});
+
+vi.mock('../../src/utils/streaks/habit-metrics', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/utils/streaks/habit-metrics')>();
+  return {
+    ...actual,
+    calculateWeeklyProgress: (...args: Parameters<typeof actual.calculateWeeklyProgress>) => {
+      todayHabitsSpy(...args);
+      return actual.calculateWeeklyProgress(...args);
+    },
+  };
+});
+
+vi.mock('../../src/utils/today-board', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/utils/today-board')>();
+  return {
+    ...actual,
+    getNoDateTasks: (...args: Parameters<typeof actual.getNoDateTasks>) => {
+      todayNoDateSpy(...args);
+      return actual.getNoDateTasks(...args);
+    },
+    filterTasksByStatuses: (...args: Parameters<typeof actual.filterTasksByStatuses>) => {
+      tasksSpy(...args);
+      return actual.filterTasksByStatuses(...args);
+    },
+  };
+});
 
 describe('App integration', () => {
   const prevIndexedDB = globalThis.indexedDB;
 
   beforeEach(() => {
     localStorage.clear();
-    RuntimeProfiler.setEnabled(false);
-    RuntimeProfiler.reset();
+    setProfilerEnabled(false);
+    resetProfiler();
     Object.defineProperty(globalThis, 'indexedDB', {
       value: new FakeIndexedDBFactory(),
       configurable: true,
@@ -23,8 +80,8 @@ describe('App integration', () => {
   });
 
   afterEach(() => {
-    RuntimeProfiler.setEnabled(false);
-    RuntimeProfiler.reset();
+    setProfilerEnabled(false);
+    resetProfiler();
     Object.defineProperty(globalThis, 'indexedDB', {
       value: prevIndexedDB,
       configurable: true,
@@ -46,7 +103,7 @@ describe('App integration', () => {
 
     // Create a habit via Today -> New Habit modal
     fireEvent.click(screen.getByRole('button', { name: /create first habit/i }));
-    expect(screen.getByRole('dialog', { name: /new habit/i })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: /new habit/i })).toBeInTheDocument();
     fireEvent.input(screen.getByLabelText(/^name$/i), { target: { value: 'Stretch' } });
     fireEvent.click(screen.getByRole('button', { name: /create habit/i }));
 
@@ -61,7 +118,7 @@ describe('App integration', () => {
     expect(screen.getByRole('heading', { name: /^tasks$/i })).toBeInTheDocument();
 
     fireEvent.click(nav.querySelectorAll('button')[3]); // Progress
-    expect(screen.getByRole('heading', { name: /^progress$/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^progress$/i })).toBeInTheDocument();
 
     // Guest mode must never inject Google Identity Services script
     expect(
@@ -70,7 +127,9 @@ describe('App integration', () => {
 
     // Open Account & Mode modal from header Guest Mode button
     fireEvent.click(screen.getByRole('button', { name: /guest mode/i }));
-    expect(screen.getByRole('dialog', { name: /workspace & sync mode/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('dialog', { name: /workspace & sync mode/i })
+    ).toBeInTheDocument();
   });
 
   it('boots in remembered Google mode, renders Google controls, creates tasks, switches Progress subtabs, and handles mobile nav', async () => {
@@ -89,12 +148,16 @@ describe('App integration', () => {
 
     // Right-click Drive status button opens Account & Mode modal
     fireEvent.contextMenu(driveBtn);
-    expect(screen.getByRole('dialog', { name: /workspace & sync mode/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('dialog', { name: /workspace & sync mode/i })
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /close modal/i }));
 
     // Open Reminders modal from sub-header
     fireEvent.click(screen.getByRole('button', { name: /^reminders$/i }));
-    expect(screen.getByRole('dialog', { name: /reminders & app badge/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('dialog', { name: /reminders & app badge/i })
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /close modal/i }));
 
     // Use Tasks tab -> create a task -> complete it
@@ -104,7 +167,7 @@ describe('App integration', () => {
     expect(screen.getByRole('heading', { name: /^tasks$/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /new task/i }));
-    const taskDialog = screen.getByRole('dialog', { name: /new task/i });
+    const taskDialog = await screen.findByRole('dialog', { name: /new task/i });
     fireEvent.input(within(taskDialog).getByLabelText(/^title$/i), {
       target: { value: 'Ship v2' },
     });
@@ -113,11 +176,11 @@ describe('App integration', () => {
 
     // Switch to Progress -> Charts & Advanced
     fireEvent.click(mobileButtons[3]); // Progress
-    expect(screen.getByRole('heading', { name: /^progress$/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^progress$/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /charts/i }));
-    expect(screen.getByRole('heading', { name: /consistency trend/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /consistency trend/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /advanced/i }));
-    expect(screen.getByText(/habit resilience & behavior/i)).toBeInTheDocument();
+    expect(await screen.findByText(/habit resilience & behavior/i)).toBeInTheDocument();
 
     // Switch to Habits & Today via mobile nav
     fireEvent.click(mobileButtons[1]);
@@ -326,7 +389,7 @@ describe('App integration', () => {
 
       // Add a habit -> quiet auto-sync uploads without SyncConfirmModal or noisy success banner
       fireEvent.click(screen.getByRole('button', { name: /create first habit/i }));
-      const habitDialog = screen.getByRole('dialog', { name: /new habit/i });
+      const habitDialog = await screen.findByRole('dialog', { name: /new habit/i });
       fireEvent.input(within(habitDialog).getByLabelText(/^name$/i), {
         target: { value: 'Cloud Walk' },
       });
@@ -343,7 +406,9 @@ describe('App integration', () => {
 
       // Turning Automatic Drive Sync off restores Sync Drive + SyncConfirmModal manual workflow
       fireEvent.click(screen.getByRole('button', { name: /account & mode/i }));
-      const syncSettingModal = screen.getByRole('dialog', { name: /workspace & sync mode/i });
+      const syncSettingModal = await screen.findByRole('dialog', {
+        name: /workspace & sync mode/i,
+      });
       fireEvent.click(
         within(syncSettingModal).getByRole('switch', { name: /automatic drive sync/i })
       );
@@ -353,7 +418,7 @@ describe('App integration', () => {
         expect(screen.getByRole('button', { name: /^sync drive$/i })).toBeInTheDocument()
       );
       fireEvent.click(screen.getByRole('button', { name: /new habit/i }));
-      const manualHabitDialog = screen.getByRole('dialog', { name: /new habit/i });
+      const manualHabitDialog = await screen.findByRole('dialog', { name: /new habit/i });
       fireEvent.input(within(manualHabitDialog).getByLabelText(/^name$/i), {
         target: { value: 'Manual Walk' },
       });
@@ -411,7 +476,7 @@ describe('App integration', () => {
 
       // Switch Account or Mode returns to EntryView
       fireEvent.click(screen.getByRole('button', { name: /account & mode/i }));
-      const accModal = screen.getByRole('dialog', { name: /workspace & sync mode/i });
+      const accModal = await screen.findByRole('dialog', { name: /workspace & sync mode/i });
       fireEvent.click(within(accModal).getByRole('button', { name: /switch account or mode/i }));
       await waitFor(() =>
         expect(screen.getByRole('button', { name: /continue as guest/i })).toBeInTheDocument()
@@ -432,7 +497,7 @@ describe('App integration', () => {
 
     // Create a measured habit with target 10 cups
     fireEvent.click(screen.getByRole('button', { name: /create first habit/i }));
-    const habitDialog = screen.getByRole('dialog', { name: /new habit/i });
+    const habitDialog = await screen.findByRole('dialog', { name: /new habit/i });
     fireEvent.input(within(habitDialog).getByLabelText(/^name$/i), { target: { value: 'Water' } });
     fireEvent.click(within(habitDialog).getByRole('button', { name: /^measured$/i }));
     fireEvent.input(within(habitDialog).getByLabelText(/^target$/i), { target: { value: '10' } });
@@ -487,14 +552,14 @@ describe('App integration', () => {
 
     // Create two habits: Alpha and Beta
     fireEvent.click(screen.getByRole('button', { name: /create first habit/i }));
-    let dialog = screen.getByRole('dialog', { name: /new habit/i });
+    let dialog = await screen.findByRole('dialog', { name: /new habit/i });
     fireEvent.input(within(dialog).getByLabelText(/^name$/i), { target: { value: 'Alpha' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /create habit/i }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByText('Alpha')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /new habit/i }));
-    dialog = screen.getByRole('dialog', { name: /new habit/i });
+    dialog = await screen.findByRole('dialog', { name: /new habit/i });
     fireEvent.input(within(dialog).getByLabelText(/^name$/i), { target: { value: 'Beta' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /create habit/i }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -509,9 +574,9 @@ describe('App integration', () => {
     // Navigate to Progress -> Charts
     const nav = screen.getByRole('navigation', { name: /primary navigation/i });
     fireEvent.click(nav.querySelectorAll('button')[3]);
-    expect(screen.getByRole('heading', { name: /^progress$/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^progress$/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /charts/i }));
-    expect(screen.getByRole('heading', { name: /consistency trend/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /consistency trend/i })).toBeInTheDocument();
 
     // Filter out Beta via habit filter multiselect
     fireEvent.click(screen.getByRole('button', { name: /filter by habits/i }));
@@ -573,100 +638,93 @@ describe('App integration', () => {
   });
 
   it('preserves lazy caches across all top-level tabs and subtabs unless data changes', async () => {
-    const advancedSpy = vi.spyOn(AdvancedAnalytics, 'compute');
-    const chartsSpy = vi.spyOn(ChartsAnalytics, 'perfectDaysSummary');
-    const todayHabitsSpy = vi.spyOn(StreakCalculator, 'calculateWeeklyProgress');
-    const todayNoDateSpy = vi.spyOn(TodayBoard, 'getNoDateTasks');
-    const tasksSpy = vi.spyOn(TodayBoard, 'filterTasksByStatuses');
-    try {
-      render(() => <App />);
-      fireEvent.click(screen.getByRole('button', { name: /continue as guest/i }));
-      await waitFor(() =>
-        expect(screen.getByRole('heading', { name: /^today$/i })).toBeInTheDocument()
-      );
+    advancedSpy.mockClear();
+    chartsSpy.mockClear();
+    todayHabitsSpy.mockClear();
+    todayNoDateSpy.mockClear();
+    tasksSpy.mockClear();
+    render(() => <App />);
+    fireEvent.click(screen.getByRole('button', { name: /continue as guest/i }));
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: /^today$/i })).toBeInTheDocument()
+    );
 
-      // Create a habit on Today tab — Charts, Advanced, and Tasks have not been opened yet
-      fireEvent.click(screen.getByRole('button', { name: /create first habit/i }));
-      const dialog = screen.getByRole('dialog', { name: /new habit/i });
-      fireEvent.input(within(dialog).getByLabelText(/^name$/i), { target: { value: 'Meditate' } });
-      fireEvent.click(within(dialog).getByRole('button', { name: /create habit/i }));
-      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-      expect(screen.getByText('Meditate')).toBeInTheDocument();
-      expect(advancedSpy).toHaveBeenCalledTimes(0);
-      expect(chartsSpy).toHaveBeenCalledTimes(0);
-      expect(tasksSpy).toHaveBeenCalledTimes(0);
-      const todayHabitsAfterCreate = todayHabitsSpy.mock.calls.length;
-      const todayNoDateAfterCreate = todayNoDateSpy.mock.calls.length;
+    // Create a habit on Today tab — Charts, Advanced, and Tasks have not been opened yet
+    fireEvent.click(screen.getByRole('button', { name: /create first habit/i }));
+    const dialog = await screen.findByRole('dialog', { name: /new habit/i });
+    fireEvent.input(within(dialog).getByLabelText(/^name$/i), { target: { value: 'Meditate' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /create habit/i }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByText('Meditate')).toBeInTheDocument();
+    expect(advancedSpy).toHaveBeenCalledTimes(0);
+    expect(chartsSpy).toHaveBeenCalledTimes(0);
+    expect(tasksSpy).toHaveBeenCalledTimes(0);
+    const todayHabitsAfterCreate = todayHabitsSpy.mock.calls.length;
+    const todayNoDateAfterCreate = todayNoDateSpy.mock.calls.length;
 
-      // Visit Tasks (computes once) -> Habits -> Progress -> Charts (computes once) -> Advanced (computes once)
-      const nav = screen.getByRole('navigation', { name: /primary navigation/i });
-      fireEvent.click(nav.querySelectorAll('button')[2]); // Tasks
-      expect(screen.getByRole('heading', { name: /^tasks$/i })).toBeInTheDocument();
-      expect(tasksSpy).toHaveBeenCalledTimes(1);
+    // Visit Tasks (computes once) -> Habits -> Progress -> Charts (computes once) -> Advanced (computes once)
+    const nav = screen.getByRole('navigation', { name: /primary navigation/i });
+    fireEvent.click(nav.querySelectorAll('button')[2]); // Tasks
+    expect(screen.getByRole('heading', { name: /^tasks$/i })).toBeInTheDocument();
+    expect(tasksSpy).toHaveBeenCalledTimes(1);
 
-      fireEvent.click(nav.querySelectorAll('button')[1]); // Habits
-      expect(screen.getByRole('heading', { name: /^habits$/i })).toBeInTheDocument();
-      const habitsCallsAfterHabitsTab = todayHabitsSpy.mock.calls.length;
+    fireEvent.click(nav.querySelectorAll('button')[1]); // Habits
+    expect(screen.getByRole('heading', { name: /^habits$/i })).toBeInTheDocument();
+    const habitsCallsAfterHabitsTab = todayHabitsSpy.mock.calls.length;
 
-      fireEvent.click(nav.querySelectorAll('button')[3]); // Progress (Calendar by default)
-      expect(chartsSpy).toHaveBeenCalledTimes(0);
-      expect(advancedSpy).toHaveBeenCalledTimes(0);
+    fireEvent.click(nav.querySelectorAll('button')[3]); // Progress (Calendar by default)
+    expect(await screen.findByRole('heading', { name: /^progress$/i })).toBeInTheDocument();
+    expect(chartsSpy).toHaveBeenCalledTimes(0);
+    expect(advancedSpy).toHaveBeenCalledTimes(0);
 
-      fireEvent.click(screen.getByRole('tab', { name: /charts/i }));
-      expect(chartsSpy).toHaveBeenCalledTimes(1);
-      expect(advancedSpy).toHaveBeenCalledTimes(0);
+    fireEvent.click(screen.getByRole('tab', { name: /charts/i }));
+    expect(await screen.findByRole('heading', { name: /consistency trend/i })).toBeInTheDocument();
+    expect(chartsSpy).toHaveBeenCalledTimes(1);
+    expect(advancedSpy).toHaveBeenCalledTimes(0);
 
-      fireEvent.click(screen.getByRole('tab', { name: /advanced/i }));
-      expect(screen.getByText(/habit resilience & behavior/i)).toBeInTheDocument();
-      expect(advancedSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    expect(await screen.findByText(/habit resilience & behavior/i)).toBeInTheDocument();
+    expect(advancedSpy).toHaveBeenCalledTimes(1);
 
-      // Round-trip across Today -> Tasks -> Habits -> Progress -> Charts -> Advanced without data changes
-      fireEvent.click(nav.querySelectorAll('button')[0]); // Today
-      expect(screen.getByRole('heading', { name: /^today$/i })).toBeInTheDocument();
-      expect(todayHabitsSpy).toHaveBeenCalledTimes(habitsCallsAfterHabitsTab);
-      expect(todayNoDateSpy).toHaveBeenCalledTimes(todayNoDateAfterCreate);
+    // Round-trip across Today -> Tasks -> Habits -> Progress -> Charts -> Advanced without data changes
+    fireEvent.click(nav.querySelectorAll('button')[0]); // Today
+    expect(screen.getByRole('heading', { name: /^today$/i })).toBeInTheDocument();
+    expect(todayHabitsSpy).toHaveBeenCalledTimes(habitsCallsAfterHabitsTab);
+    expect(todayNoDateSpy).toHaveBeenCalledTimes(todayNoDateAfterCreate);
 
-      fireEvent.click(nav.querySelectorAll('button')[2]); // Tasks
-      expect(tasksSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(nav.querySelectorAll('button')[2]); // Tasks
+    expect(tasksSpy).toHaveBeenCalledTimes(1);
 
-      fireEvent.click(nav.querySelectorAll('button')[3]); // Progress (Advanced remembered)
-      expect(advancedSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(nav.querySelectorAll('button')[3]); // Progress (Advanced remembered)
+    expect(advancedSpy).toHaveBeenCalledTimes(1);
 
-      fireEvent.click(screen.getByRole('tab', { name: /charts/i }));
-      expect(chartsSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('tab', { name: /charts/i }));
+    expect(chartsSpy).toHaveBeenCalledTimes(1);
 
-      fireEvent.click(screen.getByRole('tab', { name: /advanced/i }));
-      expect(advancedSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    expect(advancedSpy).toHaveBeenCalledTimes(1);
 
-      // Go to Today, mark habit done -> Today habit slice updates (+1), Today tasks stay cached, Charts/Advanced deferred
-      fireEvent.click(nav.querySelectorAll('button')[0]);
-      fireEvent.click(screen.getByRole('button', { name: /mark meditate as done/i }));
-      await waitFor(() =>
-        expect(
-          screen.getByRole('button', { name: /mark meditate as not done/i })
-        ).toBeInTheDocument()
-      );
-      expect(todayHabitsAfterCreate).toBe(1);
-      expect(todayHabitsSpy).toHaveBeenCalledTimes(habitsCallsAfterHabitsTab + 1);
-      expect(todayNoDateSpy).toHaveBeenCalledTimes(todayNoDateAfterCreate);
-      expect(chartsSpy).toHaveBeenCalledTimes(1);
-      expect(advancedSpy).toHaveBeenCalledTimes(1);
+    // Go to Today, mark habit done -> Today habit slice updates (+1), Today tasks stay cached, Charts/Advanced deferred
+    fireEvent.click(nav.querySelectorAll('button')[0]);
+    fireEvent.click(screen.getByRole('button', { name: /mark meditate as done/i }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /mark meditate as not done/i })).toBeInTheDocument()
+    );
+    expect(todayHabitsAfterCreate).toBe(1);
+    expect(todayHabitsSpy).toHaveBeenCalledTimes(habitsCallsAfterHabitsTab + 1);
+    expect(todayNoDateSpy).toHaveBeenCalledTimes(todayNoDateAfterCreate);
+    expect(chartsSpy).toHaveBeenCalledTimes(1);
+    expect(advancedSpy).toHaveBeenCalledTimes(1);
 
-      // Visiting Progress -> Advanced recomputes once; Charts recomputes once when selected
-      fireEvent.click(nav.querySelectorAll('button')[3]);
-      expect(screen.getByText(/habit resilience & behavior/i)).toBeInTheDocument();
-      expect(advancedSpy).toHaveBeenCalledTimes(2);
-      expect(chartsSpy).toHaveBeenCalledTimes(1);
+    // Visiting Progress -> Advanced recomputes once; Charts recomputes once when selected
+    fireEvent.click(nav.querySelectorAll('button')[3]);
+    expect(await screen.findByText(/habit resilience & behavior/i)).toBeInTheDocument();
+    expect(advancedSpy).toHaveBeenCalledTimes(2);
+    expect(chartsSpy).toHaveBeenCalledTimes(1);
 
-      fireEvent.click(screen.getByRole('tab', { name: /charts/i }));
-      expect(chartsSpy).toHaveBeenCalledTimes(2);
-    } finally {
-      advancedSpy.mockRestore();
-      chartsSpy.mockRestore();
-      todayHabitsSpy.mockRestore();
-      todayNoDateSpy.mockRestore();
-      tasksSpy.mockRestore();
-    }
+    fireEvent.click(screen.getByRole('tab', { name: /charts/i }));
+    expect(await screen.findByRole('heading', { name: /consistency trend/i })).toBeInTheDocument();
+    expect(chartsSpy).toHaveBeenCalledTimes(2);
   });
 
   it('keeps profiler hidden by default until Alt+F9 toggles it and records only when enabled', async () => {
@@ -678,12 +736,12 @@ describe('App integration', () => {
 
     // Zero DOM footprint by default
     expect(screen.queryByRole('region', { name: /performance profiler/i })).not.toBeInTheDocument();
-    expect(RuntimeProfiler.enabled).toBe(false);
-    expect(RuntimeProfiler.getSnapshot().stats).toHaveLength(0);
+    expect(isProfilerEnabled()).toBe(false);
+    expect(getProfilerSnapshot().stats).toHaveLength(0);
 
     // Reveal setting via Alt+F9
     fireEvent.keyDown(window, { key: 'F9', code: 'F9', altKey: true });
-    const panel = screen.getByRole('region', { name: /performance profiler/i });
+    const panel = await screen.findByRole('region', { name: /performance profiler/i });
     expect(panel).toBeInTheDocument();
     expect(within(panel).getByText(/disabled — zero runtime overhead/i)).toBeInTheDocument();
 
@@ -693,11 +751,11 @@ describe('App integration', () => {
     // Toggle profiling ON
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-checked', 'true');
-    expect(RuntimeProfiler.enabled).toBe(true);
+    expect(isProfilerEnabled()).toBe(true);
 
     // Perform an operation while enabled -> records write & selector timings
     fireEvent.click(screen.getByRole('button', { name: /create first habit/i }));
-    const dialog = screen.getByRole('dialog', { name: /new habit/i });
+    const dialog = await screen.findByRole('dialog', { name: /new habit/i });
     fireEvent.input(within(dialog).getByLabelText(/^name$/i), { target: { value: 'Read' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /create habit/i }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -715,7 +773,7 @@ describe('App integration', () => {
 
     // Turn back OFF and hide with Alt+F9
     fireEvent.click(toggle);
-    expect(RuntimeProfiler.enabled).toBe(false);
+    expect(isProfilerEnabled()).toBe(false);
     fireEvent.keyDown(window, { key: 'F9', code: 'F9', altKey: true });
     expect(screen.queryByRole('region', { name: /performance profiler/i })).not.toBeInTheDocument();
   });

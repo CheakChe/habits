@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { BackupService } from '../src/sync/backup-service';
+import { test } from 'vitest';
+import {
+  buildBackupFilename,
+  exportBackupBytes,
+  importBackupBytes,
+} from '../src/sync/backup-service';
 import { SnapshotBytes } from '../src/sync/snapshot-bytes';
-import { SnapshotCodec } from '../src/sync/snapshot-codec';
-import { SnapshotMerger } from '../src/sync/snapshot-merger';
+import { packSnapshot, unpackSnapshot } from '../src/sync/snapshot-codec';
+import { mergeSnapshots, rebaseSnapshotForRestore } from '../src/sync/snapshot-merger';
 import { SnapshotReader } from '../src/sync/snapshot-reader';
 import { StringTable } from '../src/sync/string-table';
 import { DomainSnapshot } from '../src/types/domain';
 import { CivilCalendar } from '../src/utils/civil-calendar';
-import { Helpers } from '../src/utils/helpers';
+import { bytesEqual } from '../src/utils/helpers';
 
 test('SnapshotBytes and SnapshotReader round-trip primitives, varints, UTF-8, and checksums', () => {
   const writer = new SnapshotBytes(4); // force buffer resizing
@@ -149,11 +153,11 @@ test('SnapshotCodec produces deterministic bytes regardless of input ordering an
     tasks: [...snapA.tasks].reverse(),
   };
 
-  const bytes1 = SnapshotCodec.pack(snapA);
-  const bytes2 = SnapshotCodec.pack(snapAReordered);
-  assert.equal(Helpers.bytesEqual(bytes1, bytes2), true);
+  const bytes1 = packSnapshot(snapA);
+  const bytes2 = packSnapshot(snapAReordered);
+  assert.equal(bytesEqual(bytes1, bytes2), true);
 
-  const unpacked = SnapshotCodec.unpack(bytes1);
+  const unpacked = unpackSnapshot(bytes1);
   assert.deepEqual(unpacked.habits, [snapA.habits[1], snapA.habits[0]]);
   assert.deepEqual(unpacked.tasks, [snapA.tasks[1], snapA.tasks[0]]);
   assert.equal(unpacked.checkins.length, 3);
@@ -161,7 +165,7 @@ test('SnapshotCodec produces deterministic bytes regardless of input ordering an
 });
 
 test('SnapshotCodec rejects invalid headers, non-v13 versions, bad checksums, and trailing bytes', () => {
-  const packed = SnapshotCodec.pack({
+  const packed = packSnapshot({
     habits: [],
     checkins: [],
     notes: [],
@@ -192,26 +196,31 @@ test('SnapshotCodec rejects invalid headers, non-v13 versions, bad checksums, an
     return out.toUint8Array();
   };
 
-  // Unsupported versions (12 and 99) with valid checksum
-  for (const ver of [12, 99]) {
-    const badVerPayload = payload.slice();
-    badVerPayload[4] = ver;
-    assert.throws(
-      () => SnapshotCodec.unpack(frameWithChecksum(badVerPayload)),
-      /Unsupported snapshot version/
-    );
-  }
+  // Unsupported versions (< 13 legacy and > current) with valid checksum
+  const legacyPayload = payload.slice();
+  legacyPayload[4] = 12;
+  assert.throws(
+    () => unpackSnapshot(frameWithChecksum(legacyPayload)),
+    /Unsupported snapshot version: 12 \(minimum supported: 13\)/
+  );
+
+  const futurePayload = payload.slice();
+  futurePayload[4] = 99;
+  assert.throws(
+    () => unpackSnapshot(frameWithChecksum(futurePayload)),
+    /Unsupported snapshot version: 99 \(newer than supported/
+  );
 
   // Bad checksum
   const badCrc = packed.slice();
   badCrc[badCrc.byteLength - 1] ^= 0xff;
-  assert.throws(() => SnapshotCodec.unpack(badCrc), /checksum/i);
+  assert.throws(() => unpackSnapshot(badCrc), /checksum/i);
 
   // Bad magic header with valid checksum
   const badMagicPayload = payload.slice();
   badMagicPayload[0] = 0x58;
   assert.throws(
-    () => SnapshotCodec.unpack(frameWithChecksum(badMagicPayload)),
+    () => unpackSnapshot(frameWithChecksum(badMagicPayload)),
     /Invalid snapshot header magic/
   );
 
@@ -220,7 +229,7 @@ test('SnapshotCodec rejects invalid headers, non-v13 versions, bad checksums, an
   trailingPayload.writeBytes(payload);
   trailingPayload.writeUint8(0xaa);
   assert.throws(
-    () => SnapshotCodec.unpack(frameWithChecksum(trailingPayload.toUint8Array())),
+    () => unpackSnapshot(frameWithChecksum(trailingPayload.toUint8Array())),
     /Trailing unread bytes/
   );
 });
@@ -292,7 +301,7 @@ test('SnapshotMerger is idempotent and preserves remote edits when remote.update
     ],
   };
 
-  const merged = SnapshotMerger.merge(local, remote);
+  const merged = mergeSnapshots(local, remote);
   assert.equal(merged.habits[0].name, 'Remote Newer');
   assert.equal(merged.habits[0].archivedAt, 500);
   assert.equal(merged.checkins[0].done, false);
@@ -300,16 +309,16 @@ test('SnapshotMerger is idempotent and preserves remote edits when remote.update
   assert.equal(merged.tasks[0].deletedAt, 600);
 
   // Idempotency: merging merged with itself changes nothing
-  assert.deepEqual(SnapshotMerger.merge(merged, merged), merged);
+  assert.deepEqual(mergeSnapshots(merged, merged), merged);
 
   // Symmetry on distinct items
-  const reverse = SnapshotMerger.merge(remote, local);
+  const reverse = mergeSnapshots(remote, local);
   assert.deepEqual(reverse, merged);
 });
 
 test('BackupService builds dated filenames, exports binary snapshots, and safely merges imports', () => {
   const today = CivilCalendar.fromLocalDate(2026, 11, 20);
-  assert.equal(BackupService.buildFilename(today), 'habits-backup-2026-11-20.bin');
+  assert.equal(buildBackupFilename(today), 'habits-backup-2026-11-20.bin');
 
   const localSnap: DomainSnapshot = {
     habits: [
@@ -363,15 +372,15 @@ test('BackupService builds dated filenames, exports binary snapshots, and safely
     ],
   };
 
-  const bytes = BackupService.exportBytes(backupSnap);
-  const imported = BackupService.importBytes(localSnap, bytes);
+  const bytes = exportBackupBytes(backupSnap);
+  const imported = importBackupBytes(localSnap, bytes);
   assert.equal(imported.importedCounts.habits, 1);
   assert.equal(imported.importedCounts.tasks, 1);
   assert.equal(imported.mergedSnapshot.habits.length, 2);
   assert.equal(imported.mergedSnapshot.habits[1].weeklyTarget, 4);
   assert.equal(imported.mergedSnapshot.tasks[0].completedDay, today - 2);
 
-  assert.throws(() => BackupService.importBytes(localSnap, new Uint8Array([9, 9, 9])));
+  assert.throws(() => importBackupBytes(localSnap, new Uint8Array([9, 9, 9])));
 });
 
 test('SnapshotCodec encodes/decodes scheduleHistory deterministically and omits single-period history', () => {
@@ -440,11 +449,11 @@ test('SnapshotCodec encodes/decodes scheduleHistory deterministically and omits 
     ],
   };
 
-  const bytesA = SnapshotCodec.pack(snapA);
-  const bytesCanonical = SnapshotCodec.pack(snapCanonical);
-  assert.equal(Helpers.bytesEqual(bytesA, bytesCanonical), true);
+  const bytesA = packSnapshot(snapA);
+  const bytesCanonical = packSnapshot(snapCanonical);
+  assert.equal(bytesEqual(bytesA, bytesCanonical), true);
 
-  const unpacked = SnapshotCodec.unpack(bytesA);
+  const unpacked = unpackSnapshot(bytesA);
   assert.deepEqual(unpacked.habits[0].scheduleHistory, [
     { fromDay: baseDay, weekdays: 0b0011111, weeklyTarget: null },
     { fromDay: baseDay + 7, weekdays: 0b1111111, weeklyTarget: 4 },
@@ -528,11 +537,11 @@ test('SnapshotCodec round-trips measured habits, versioned dailyTarget, and chec
     tasks: [],
   };
 
-  const bytes1 = SnapshotCodec.pack(snap);
-  const bytes2 = SnapshotCodec.pack(snap);
-  assert.equal(Helpers.bytesEqual(bytes1, bytes2), true);
+  const bytes1 = packSnapshot(snap);
+  const bytes2 = packSnapshot(snap);
+  assert.equal(bytesEqual(bytes1, bytes2), true);
 
-  const unpacked = SnapshotCodec.unpack(bytes1);
+  const unpacked = unpackSnapshot(bytes1);
   assert.equal(unpacked.habits.length, 4);
 
   const u10 = unpacked.habits.find((h) => h.id === 'h-10')!;
@@ -641,11 +650,11 @@ test('SnapshotCodec encodes/decodes reminderSlots & Habit.reminderSlotIds determ
     reminderSlots: [...(snap.reminderSlots ?? [])].reverse(),
   };
 
-  const bytes1 = SnapshotCodec.pack(snap);
-  const bytes2 = SnapshotCodec.pack(reorderedSnap);
-  assert.equal(Helpers.bytesEqual(bytes1, bytes2), true);
+  const bytes1 = packSnapshot(snap);
+  const bytes2 = packSnapshot(reorderedSnap);
+  assert.equal(bytesEqual(bytes1, bytes2), true);
 
-  const unpacked = SnapshotCodec.unpack(bytes1);
+  const unpacked = unpackSnapshot(bytes1);
   assert.deepEqual(unpacked.habits[0].reminderSlotIds, ['slot-a', 'slot-b']);
   assert.equal('reminderSlotIds' in unpacked.habits[1], false);
   assert.deepEqual(unpacked.reminderSlots, [
@@ -676,14 +685,14 @@ test('SnapshotCodec encodes/decodes reminderSlots & Habit.reminderSlotIds determ
   ]);
 
   // Empty reminderSlots omitted cleanly on unpack
-  const emptySlotsBytes = SnapshotCodec.pack({
+  const emptySlotsBytes = packSnapshot({
     habits: [unpacked.habits[1]],
     checkins: [],
     notes: [],
     tasks: [],
     reminderSlots: [],
   });
-  const unpackedEmptySlots = SnapshotCodec.unpack(emptySlotsBytes);
+  const unpackedEmptySlots = unpackSnapshot(emptySlotsBytes);
   assert.equal('reminderSlots' in unpackedEmptySlots, false);
 });
 
@@ -759,20 +768,20 @@ test('SnapshotMerger, rebaseForRestore, and BackupService merge and preserve rem
     ],
   };
 
-  const merged = SnapshotMerger.merge(local, remote);
+  const merged = mergeSnapshots(local, remote);
   assert.equal(merged.reminderSlots?.length, 3);
   assert.equal(merged.reminderSlots?.find((s) => s.id === 'slot-1')?.label, 'Morning Updated');
   assert.equal(merged.reminderSlots?.find((s) => s.id === 'slot-1')?.time, '09:15');
   assert.equal(merged.reminderSlots?.find((s) => s.id === 'slot-2')?.deletedAt, 900);
   assert.equal(merged.reminderSlots?.find((s) => s.id === 'slot-3')?.time, '21:00');
-  assert.deepEqual(SnapshotMerger.merge(merged, merged), merged);
+  assert.deepEqual(mergeSnapshots(merged, merged), merged);
 
-  const rebased = SnapshotMerger.rebaseForRestore(local, [remote], 500);
+  const rebased = rebaseSnapshotForRestore(local, [remote], 500);
   assert.equal(rebased.reminderSlots?.[0].updatedAt, 901);
   assert.equal(rebased.habits[0].updatedAt, 901);
 
-  const bytes = BackupService.exportBytes(remote);
-  const imported = BackupService.importBytes(local, bytes);
+  const bytes = exportBackupBytes(remote);
+  const imported = importBackupBytes(local, bytes);
   assert.equal(imported.mergedSnapshot.reminderSlots?.length, 3);
   assert.equal(
     imported.mergedSnapshot.reminderSlots?.find((s) => s.id === 'slot-1')?.time,
@@ -843,11 +852,11 @@ test('SnapshotCodec encodes/decodes Task.reminderSlotIds deterministically and o
     tasks: [{ ...snap.tasks[1] }, { ...snap.tasks[0], reminderSlotIds: ['slot-a', 'slot-b'] }],
   };
 
-  const bytes1 = SnapshotCodec.pack(snap);
-  const bytes2 = SnapshotCodec.pack(reordered);
-  assert.equal(Helpers.bytesEqual(bytes1, bytes2), true);
+  const bytes1 = packSnapshot(snap);
+  const bytes2 = packSnapshot(reordered);
+  assert.equal(bytesEqual(bytes1, bytes2), true);
 
-  const unpacked = SnapshotCodec.unpack(bytes1);
+  const unpacked = unpackSnapshot(bytes1);
   assert.deepEqual(unpacked.tasks[0].reminderSlotIds, ['slot-a', 'slot-b']);
   assert.equal('reminderSlotIds' in unpacked.tasks[1], false);
 });
@@ -861,7 +870,6 @@ test('SnapshotCodec encodes/decodes TrackerSettings deterministically and omits 
     settings: {
       timeZone: 'Europe/Berlin',
       timeZoneUpdatedAt: 5000,
-      taskReminderSlotId: 'slot-morning',
       horizonDays: 5,
       calendarEnabled: true,
       calendarId: 'cal-abc@group.calendar.google.com',
@@ -870,16 +878,16 @@ test('SnapshotCodec encodes/decodes TrackerSettings deterministically and omits 
     },
   };
 
-  const bytes1 = SnapshotCodec.pack(snapWithSettings);
-  const bytes2 = SnapshotCodec.pack(snapWithSettings);
-  assert.equal(Helpers.bytesEqual(bytes1, bytes2), true);
+  const bytes1 = packSnapshot(snapWithSettings);
+  const bytes2 = packSnapshot(snapWithSettings);
+  assert.equal(bytesEqual(bytes1, bytes2), true);
   assert.equal(bytes1[4], 13);
 
-  const decoded = SnapshotCodec.unpack(bytes1);
+  const decoded = unpackSnapshot(bytes1);
   assert.deepEqual(decoded.settings, snapWithSettings.settings);
 
   // Default settings are omitted cleanly on unpack
-  const defaultBytes = SnapshotCodec.pack({
+  const defaultBytes = packSnapshot({
     habits: [],
     checkins: [],
     notes: [],
@@ -887,7 +895,6 @@ test('SnapshotCodec encodes/decodes TrackerSettings deterministically and omits 
     settings: {
       timeZone: 'UTC',
       timeZoneUpdatedAt: 0,
-      taskReminderSlotId: null,
       horizonDays: 3,
       calendarEnabled: false,
       calendarId: null,
@@ -895,7 +902,7 @@ test('SnapshotCodec encodes/decodes TrackerSettings deterministically and omits 
       remindersUpdatedAt: 0,
     },
   });
-  const decodedDefault = SnapshotCodec.unpack(defaultBytes);
+  const decodedDefault = unpackSnapshot(defaultBytes);
   assert.equal('settings' in decodedDefault, false);
 });
 
@@ -930,7 +937,6 @@ test('SnapshotMerger merges v11 settings via independent LWW, clears tombstoned 
     settings: {
       timeZone: 'Europe/Moscow',
       timeZoneUpdatedAt: 800,
-      taskReminderSlotId: 'slot-old',
       horizonDays: 3,
       calendarEnabled: false,
       calendarId: 'cal-live-1',
@@ -948,7 +954,6 @@ test('SnapshotMerger merges v11 settings via independent LWW, clears tombstoned 
     settings: {
       timeZone: 'Asia/Tokyo',
       timeZoneUpdatedAt: 300,
-      taskReminderSlotId: 'slot-old',
       horizonDays: 6,
       calendarEnabled: true,
       calendarId: 'cal-remote-2',
@@ -957,16 +962,14 @@ test('SnapshotMerger merges v11 settings via independent LWW, clears tombstoned 
     },
   };
 
-  // Independent LWW: local timeZone (800 > 300) wins; remote reminders (700 > 400) win,
-  // and tombstoned slot-old is cleared to null.
-  const merged = SnapshotMerger.merge(local, remote);
+  // Independent LWW: local timeZone (800 > 300) wins; remote reminders (700 > 400) win.
+  const merged = mergeSnapshots(local, remote);
   assert.equal(merged.settings?.timeZone, 'Europe/Moscow');
   assert.equal(merged.settings?.timeZoneUpdatedAt, 800);
   assert.equal(merged.settings?.horizonDays, 6);
   assert.equal(merged.settings?.calendarEnabled, true);
   assert.equal(merged.settings?.calendarId, 'cal-remote-2');
-  assert.equal(merged.settings?.taskReminderSlotId, null);
-  assert.deepEqual(SnapshotMerger.merge(merged, merged), merged);
+  assert.deepEqual(mergeSnapshots(merged, merged), merged);
 
   // Merging v11 with legacy v10 (no settings) preserves v11 settings
   const legacyV10: DomainSnapshot = {
@@ -975,12 +978,12 @@ test('SnapshotMerger merges v11 settings via independent LWW, clears tombstoned 
     notes: [],
     tasks: [],
   };
-  const mergedWithV10 = SnapshotMerger.merge(legacyV10, remote);
+  const mergedWithV10 = mergeSnapshots(legacyV10, remote);
   assert.equal(mergedWithV10.settings?.timeZone, 'Asia/Tokyo');
   assert.equal(mergedWithV10.settings?.calendarId, 'cal-remote-2');
 
   // Rebase historical v11 revision restores portable settings but keeps live calendarId & calendarTimeZone
-  const rebasedV11 = SnapshotMerger.rebaseForRestore(remote, [local], 2000);
+  const rebasedV11 = rebaseSnapshotForRestore(remote, [local], 2000);
   assert.equal(rebasedV11.settings?.timeZone, 'Asia/Tokyo');
   assert.equal(rebasedV11.settings?.horizonDays, 6);
   assert.equal(rebasedV11.settings?.calendarEnabled, true);
@@ -990,7 +993,7 @@ test('SnapshotMerger merges v11 settings via independent LWW, clears tombstoned 
   assert.equal(rebasedV11.settings?.remindersUpdatedAt, 2000);
 
   // Rebase historical v10 revision preserves current live settings intact
-  const rebasedV10 = SnapshotMerger.rebaseForRestore(legacyV10, [local], 2000);
+  const rebasedV10 = rebaseSnapshotForRestore(legacyV10, [local], 2000);
   assert.equal(rebasedV10.settings?.calendarId, 'cal-live-1');
   assert.equal(rebasedV10.settings?.timeZone, 'Europe/Moscow');
 });
@@ -1040,10 +1043,10 @@ test('SnapshotCodec v13 stores separated color and badge deterministically and n
     tasks: [],
   };
 
-  const bytes = SnapshotCodec.pack(snap);
+  const bytes = packSnapshot(snap);
   assert.equal(bytes[4], 13);
 
-  const unpacked = SnapshotCodec.unpack(bytes);
+  const unpacked = unpackSnapshot(bytes);
   const byName = new Map(unpacked.habits.map((h) => [h.name, h]));
   assert.equal(byName.get('Run')?.color, '#3B82F6');
   assert.deepEqual(byName.get('Run')?.badge, { kind: 'icon', id: 'run' });
@@ -1051,5 +1054,164 @@ test('SnapshotCodec v13 stores separated color and badge deterministically and n
   assert.deepEqual(byName.get('Water')?.badge, { kind: 'emoji', value: '💧' });
   assert.equal(byName.get('Read')?.color, '#10B981');
   assert.equal('badge' in (byName.get('Read') ?? {}), false);
-  assert.equal(Helpers.bytesEqual(bytes, SnapshotCodec.pack(unpacked)), true);
+  assert.equal(bytesEqual(bytes, packSnapshot(unpacked)), true);
+});
+
+test('SnapshotCodec unpacks legacy v13 snapshots containing deprecated bit-2 taskReminderSlotId cleanly', () => {
+  const stringTable = new StringTable();
+  const tzIdx = stringTable.intern('Europe/Berlin');
+  const legacySlotIdx = stringTable.intern('slot-legacy-task');
+  const calIdIdx = stringTable.intern('cal-legacy');
+
+  const body = new SnapshotBytes(128);
+  body.writeUint8(0x48);
+  body.writeUint8(0x42);
+  body.writeUint8(0x54);
+  body.writeUint8(0x31);
+  body.writeUint8(13);
+  stringTable.writeTo(body);
+  body.writeVarUint(0); // habits
+  body.writeVarUint(0); // notes
+  body.writeVarUint(0); // tasks
+  body.writeVarUint(0); // reminderSlots
+  body.writeUint8(1); // hasSettings
+  body.writeVarUint(tzIdx);
+  body.writeFloat64(5000);
+  body.writeUint8(1 | 2 | 4); // calendarEnabled + legacy taskReminderSlotId + calendarId
+  body.writeVarUint(legacySlotIdx);
+  body.writeUint8(5); // horizonDays
+  body.writeVarUint(calIdIdx);
+  body.writeFloat64(6000);
+
+  const payload = body.toUint8Array();
+  const checksum = SnapshotBytes.computeChecksum(payload);
+  const full = new SnapshotBytes(payload.byteLength + 4);
+  full.writeBytes(payload);
+  full.writeUint32BE(checksum);
+
+  const decoded = unpackSnapshot(full.toUint8Array());
+  assert.deepEqual(decoded.settings, {
+    timeZone: 'Europe/Berlin',
+    timeZoneUpdatedAt: 5000,
+    horizonDays: 5,
+    calendarEnabled: true,
+    calendarId: 'cal-legacy',
+    calendarTimeZone: null,
+    remindersUpdatedAt: 6000,
+  });
+});
+
+test('SnapshotCodec unpacks frozen v13 binary snapshot fixture cleanly', () => {
+  // Hand-assembled frozen v13 payload (version byte = 13) representing a minimal valid v13 archive
+  // with 1 habit, 1 check-in, 1 note, 1 task, 1 reminder slot, and settings.
+  const stringTable = new StringTable();
+  const hId = stringTable.intern('h-v13');
+  const hName = stringTable.intern('Read');
+  const hColor = stringTable.intern('#3B82F6');
+  const hBadge = stringTable.intern('book');
+  const hUnit = stringTable.intern('pages');
+  const sId = stringTable.intern('slot-13');
+  const sLabel = stringTable.intern('Evening');
+  const sTime = stringTable.intern('20:30');
+  const nText = stringTable.intern('Focused');
+  const tId = stringTable.intern('t-v13');
+  const tTitle = stringTable.intern('Review');
+  const tNote = stringTable.intern('Notes');
+  const tzIdx = stringTable.intern('UTC');
+
+  const body = new SnapshotBytes(256);
+  body.writeUint8(0x48);
+  body.writeUint8(0x42);
+  body.writeUint8(0x54);
+  body.writeUint8(0x31);
+  body.writeUint8(13); // v13
+  stringTable.writeTo(body);
+
+  // 1 habit
+  body.writeVarUint(1);
+  body.writeVarUint(hId);
+  body.writeVarUint(hName);
+  body.writeVarUint(hColor);
+  body.writeUint8(1); // icon badge
+  body.writeVarUint(hBadge);
+  body.writeUint8(0x7f); // weekdays
+  body.writeUint8(0); // weeklyTarget null
+  body.writeVarInt(20_000); // startDay
+  body.writeUint8(0); // archivedAt null
+  body.writeFloat64(1000); // createdAt
+  body.writeFloat64(2000); // updatedAt
+  body.writeVarUint(0); // scheduleHistory omitted
+  body.writeVarUint(2000); // dailyTarget = 20.00
+  body.writeVarUint(hUnit);
+  body.writeVarUint(1); // reminderSlotIds count
+  body.writeVarUint(sId);
+  // 1 checkin
+  body.writeVarUint(1);
+  body.writeVarInt(0); // minOffsetFromStart
+  body.writeVarUint(1); // spanDays
+  body.writeBytes(new Uint8Array([1])); // bitmask: done=true
+  body.writeVarUint(0); // dayOffset
+  body.writeVarInt(500); // updatedAtDelta
+  body.writeUint8(1); // hasValues
+  body.writeVarUint(2500); // value = 25.00
+
+  // 1 note
+  body.writeVarUint(1);
+  body.writeVarUint(hId);
+  body.writeVarInt(20_000);
+  body.writeVarUint(nText);
+  body.writeFloat64(1600);
+
+  // 1 task
+  body.writeVarUint(1);
+  body.writeVarUint(tId);
+  body.writeVarUint(tTitle);
+  body.writeVarUint(tNote);
+  body.writeUint8(1);
+  body.writeVarInt(20_001);
+  body.writeUint8(0); // done
+  body.writeUint8(0); // deletedAt
+  body.writeUint8(0); // completedDay
+  body.writeUint8(0); // repeatable
+  body.writeUint8(0); // status 'open'
+  body.writeFloat64(1100);
+  body.writeFloat64(1200);
+  body.writeVarUint(1);
+  body.writeVarUint(sId);
+
+  // 1 reminderSlot
+  body.writeVarUint(1);
+  body.writeVarUint(sId);
+  body.writeVarUint(sLabel);
+  body.writeVarUint(sTime);
+  body.writeUint8(0);
+  body.writeFloat64(900);
+  body.writeFloat64(950);
+
+  // settings
+  body.writeUint8(1);
+  body.writeVarUint(tzIdx);
+  body.writeFloat64(3000);
+  body.writeUint8(0);
+  body.writeUint8(3);
+  body.writeFloat64(3100);
+
+  const payload = body.toUint8Array();
+  const full = new SnapshotBytes(payload.byteLength + 4);
+  full.writeBytes(payload);
+  full.writeUint32BE(SnapshotBytes.computeChecksum(payload));
+
+  const decoded = unpackSnapshot(full.toUint8Array());
+  assert.equal(decoded.habits.length, 1);
+  assert.equal(decoded.habits[0].name, 'Read');
+  assert.equal(decoded.habits[0].dailyTarget, 20);
+  assert.equal(decoded.habits[0].unit, 'pages');
+  assert.deepEqual(decoded.habits[0].badge, { kind: 'icon', id: 'book' });
+  assert.deepEqual(decoded.habits[0].reminderSlotIds, ['slot-13']);
+  assert.equal(decoded.checkins[0].value, 25);
+  assert.equal(decoded.notes[0].text, 'Focused');
+  assert.equal(decoded.tasks[0].title, 'Review');
+  assert.deepEqual(decoded.tasks[0].reminderSlotIds, ['slot-13']);
+  assert.equal(decoded.reminderSlots?.[0].time, '20:30');
+  assert.equal(decoded.settings?.horizonDays, 3);
 });

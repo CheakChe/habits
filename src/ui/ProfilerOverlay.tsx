@@ -1,5 +1,11 @@
 import { For, JSX, Show, createSignal, onCleanup, onMount } from 'solid-js';
-import { ProfilerReport, RuntimeProfiler } from '../utils/profiler';
+import {
+  ProfilerReport,
+  getProfilerSnapshot,
+  resetProfiler,
+  setProfilerEnabled,
+  subscribeProfiler,
+} from '../utils/profiler';
 import { CloseIcon } from './Icons';
 
 interface ProfilerOverlayProps {
@@ -11,14 +17,14 @@ function formatMs(value: number): string {
 }
 
 export function ProfilerOverlay(props: ProfilerOverlayProps): JSX.Element {
-  const [report, setReport] = createSignal<ProfilerReport>(RuntimeProfiler.getSnapshot());
+  const [report, setReport] = createSignal<ProfilerReport>(getProfilerSnapshot());
 
   let unsubscribe: (() => void) | null = null;
 
   onMount(() => {
-    setReport(RuntimeProfiler.getSnapshot());
-    unsubscribe = RuntimeProfiler.subscribe(() => {
-      setReport(RuntimeProfiler.getSnapshot());
+    setReport(getProfilerSnapshot());
+    unsubscribe = subscribeProfiler(() => {
+      setReport(getProfilerSnapshot());
     });
   });
 
@@ -28,7 +34,7 @@ export function ProfilerOverlay(props: ProfilerOverlayProps): JSX.Element {
   });
 
   const handleToggle = () => {
-    RuntimeProfiler.setEnabled(!report().enabled);
+    setProfilerEnabled(!report().enabled);
   };
 
   return (
@@ -86,7 +92,7 @@ export function ProfilerOverlay(props: ProfilerOverlayProps): JSX.Element {
             <span class="text-xs font-medium text-ink-secondary">Recorded Operations</span>
             <button
               type="button"
-              onClick={() => RuntimeProfiler.reset()}
+              onClick={() => resetProfiler()}
               disabled={report().stats.length === 0}
               class="h-8 cursor-pointer rounded-lg border border-white/[0.08] bg-canvas px-2.5 text-[11px] font-medium whitespace-nowrap text-ink-muted transition-colors hover:bg-surface-elevated hover:text-ink disabled:opacity-40"
             >

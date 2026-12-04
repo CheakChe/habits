@@ -1,6 +1,6 @@
 import { Habit, HabitCheckin, Task } from '../../types/domain';
 import { CivilCalendar } from '../civil-calendar';
-import { StreakCalculator } from '../streak-calculator';
+import { computePeriodDayStats } from '../streaks/period-stats';
 import { classifyRatioTone, resolveTaskStatus } from './shared';
 import { CrossDomainLoadBucket, MultiModeHeatmapCell, MultiModeHeatmapData } from './types';
 
@@ -50,8 +50,7 @@ export function computeCrossDomainLoad(
   }
 
   const dayStats =
-    precomputedDayStats ??
-    StreakCalculator.getPeriodDayStats(habits, checkins, startDay, endDay, todayDay);
+    precomputedDayStats ?? computePeriodDayStats(habits, checkins, startDay, endDay, todayDay);
 
   const tasksPerDay = new Map<number, Set<string>>();
   const registerTaskDay = (day: number, taskId: string) => {
@@ -146,7 +145,7 @@ export function computeMultiModeHeatmap(
 
   const habitStats =
     precomputedDayStats ??
-    StreakCalculator.getPeriodDayStats(habits, checkins, clampedStart, effectiveEnd, todayDay);
+    computePeriodDayStats(habits, checkins, clampedStart, effectiveEnd, todayDay);
 
   const taskDayMap = new Map<number, { done: number; notDone: number; dueOpen: number }>();
   const getT = (d: number) => {

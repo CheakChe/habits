@@ -3,10 +3,12 @@ import { AdvancedHeatmapMode, AdvancedNotesFilter } from '../utils/advanced-anal
 import { CivilCalendar } from '../utils/civil-calendar';
 import { DATE_RANGE_PRESETS, DateRangePresetId } from '../utils/date-range';
 import {
+  HabitsSortMode,
   OPEN_TASK_BUCKETS,
   TaskSortMode,
   TaskStatusFilterSelection,
-  TodayBoard,
+  TodayHabitSortMode,
+  normalizeStatusFilterSelection,
 } from '../utils/today-board';
 
 export interface LocalReminderState {
@@ -43,6 +45,8 @@ export class PreferencesStorage {
   private static readonly ADVANCED_NOTES_FILTER_KEY = 'habits.advancedNotesFilter';
   private static readonly TASKS_STATUS_FILTER_KEY = 'habits.tasksStatusFilter';
   private static readonly TASKS_SORT_MODE_KEY = 'habits.tasksSortMode';
+  private static readonly TODAY_HABITS_SORT_MODE_KEY = 'habits.todayHabitsSortMode';
+  private static readonly HABITS_SORT_MODE_KEY = 'habits.habitsSortMode';
   private static readonly REMINDERS_STORAGE_KEY = 'habits.reminders';
   private static readonly DRIVE_SYNC_STORAGE_KEY = 'habits.driveSync';
 
@@ -102,6 +106,8 @@ export class PreferencesStorage {
     PreferencesStorage.removeItem(PreferencesStorage.ADVANCED_NOTES_FILTER_KEY);
     PreferencesStorage.removeItem(PreferencesStorage.TASKS_STATUS_FILTER_KEY);
     PreferencesStorage.removeItem(PreferencesStorage.TASKS_SORT_MODE_KEY);
+    PreferencesStorage.removeItem(PreferencesStorage.TODAY_HABITS_SORT_MODE_KEY);
+    PreferencesStorage.removeItem(PreferencesStorage.HABITS_SORT_MODE_KEY);
     PreferencesStorage.removeItem(PreferencesStorage.REMINDERS_STORAGE_KEY);
     PreferencesStorage.removeItem(PreferencesStorage.DRIVE_SYNC_STORAGE_KEY);
   }
@@ -238,7 +244,7 @@ export class PreferencesStorage {
     try {
       const raw = PreferencesStorage.getItem(PreferencesStorage.TASKS_STATUS_FILTER_KEY);
       if (!raw) return [...OPEN_TASK_BUCKETS];
-      return TodayBoard.normalizeStatusFilterSelection(JSON.parse(raw));
+      return normalizeStatusFilterSelection(JSON.parse(raw));
     } catch {
       return [...OPEN_TASK_BUCKETS];
     }
@@ -264,6 +270,43 @@ export class PreferencesStorage {
 
   public static persistTasksSortMode(sortMode: TaskSortMode): void {
     PreferencesStorage.setItem(PreferencesStorage.TASKS_SORT_MODE_KEY, sortMode);
+  }
+
+  public static readStoredTodayHabitsSortMode(): TodayHabitSortMode {
+    const saved = PreferencesStorage.getItem(PreferencesStorage.TODAY_HABITS_SORT_MODE_KEY);
+    if (
+      saved === 'default' ||
+      saved === 'unfinished_first' ||
+      saved === 'reminder_time' ||
+      saved === 'streak_desc' ||
+      saved === 'name'
+    ) {
+      return saved;
+    }
+    return 'default';
+  }
+
+  public static persistTodayHabitsSortMode(sortMode: TodayHabitSortMode): void {
+    PreferencesStorage.setItem(PreferencesStorage.TODAY_HABITS_SORT_MODE_KEY, sortMode);
+  }
+
+  public static readStoredHabitsSortMode(): HabitsSortMode {
+    const saved = PreferencesStorage.getItem(PreferencesStorage.HABITS_SORT_MODE_KEY);
+    if (
+      saved === 'default' ||
+      saved === 'newest' ||
+      saved === 'reminder_time' ||
+      saved === 'streak_desc' ||
+      saved === 'rate_desc' ||
+      saved === 'name'
+    ) {
+      return saved;
+    }
+    return 'default';
+  }
+
+  public static persistHabitsSortMode(sortMode: HabitsSortMode): void {
+    PreferencesStorage.setItem(PreferencesStorage.HABITS_SORT_MODE_KEY, sortMode);
   }
 
   public static readLocalReminderState(): LocalReminderState {

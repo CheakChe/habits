@@ -1,11 +1,14 @@
+import { createRoot, createSignal } from 'solid-js';
 import { fireEvent, render, screen } from '@solidjs/testing-library';
 import { describe, expect, it, vi } from 'vitest';
-import { DomainSnapshot, Habit, Task } from '../../src/types/domain';
+import { createHabitsDataSelector, createTodayDataSelector } from '../../src/store/board-selectors';
+import { DomainSnapshot, Habit, ReminderSlot, Task } from '../../src/types/domain';
+import { TestHabitsView, TestTasksView, TestTodayView } from './view-test-helpers';
 import { HabitsView } from '../../src/ui/HabitsView';
 import { TasksView } from '../../src/ui/TasksView';
 import { TodayView } from '../../src/ui/TodayView';
 import { CivilCalendar } from '../../src/utils/civil-calendar';
-import { OPEN_TASK_BUCKETS } from '../../src/utils/today-board';
+import { HabitsSortMode, OPEN_TASK_BUCKETS, TodayHabitSortMode } from '../../src/utils/today-board';
 
 const TODAY = CivilCalendar.fromLocalDate(2026, 11, 25);
 
@@ -41,7 +44,7 @@ describe('TodayView', () => {
   it('renders empty state and triggers onOpenNewHabit', () => {
     const onOpenNewHabit = vi.fn();
     render(() => (
-      <TodayView
+      <TestTodayView
         snapshot={{ habits: [], checkins: [], notes: [], tasks: [] }}
         todayDay={TODAY}
         goalsExpanded={true}
@@ -112,7 +115,7 @@ describe('TodayView', () => {
     };
 
     render(() => (
-      <TodayView
+      <TestTodayView
         snapshot={snapshot}
         todayDay={TODAY}
         goalsExpanded={true}
@@ -174,6 +177,80 @@ describe('TodayView', () => {
     fireEvent.click(screen.getByRole('button', { name: /goals · no due date/i }));
     expect(onToggleGoalsExpanded).toHaveBeenCalledTimes(1);
   });
+
+  it('sorts scheduled habits via the Today sort selector', () => {
+    const snapshot: DomainSnapshot = {
+      habits: [
+        makeHabit({
+          id: 'h-1',
+          name: 'Zebra',
+          createdAt: 100,
+          reminderSlotIds: ['s-late'],
+        }),
+        makeHabit({
+          id: 'h-2',
+          name: 'Alpha',
+          createdAt: 200,
+          reminderSlotIds: ['s-early'],
+        }),
+      ],
+      checkins: [{ habitId: 'h-1', dayIndex: TODAY, done: true, updatedAt: 1000 }],
+      notes: [],
+      tasks: [],
+      reminderSlots: [
+        {
+          id: 's-late',
+          label: 'Night',
+          time: '21:00',
+          deletedAt: null,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: 's-early',
+          label: 'Morning',
+          time: '07:00',
+          deletedAt: null,
+          createdAt: 2,
+          updatedAt: 2,
+        },
+      ],
+    };
+
+    const getOrder = () => screen.getAllByText(/^(Zebra|Alpha)$/).map((el) => el.textContent);
+
+    render(() => (
+      <TestTodayView
+        snapshot={snapshot}
+        todayDay={TODAY}
+        goalsExpanded={true}
+        onToggleGoalsExpanded={() => {}}
+        onToggleCheckin={async () => {}}
+        onSetCheckinValue={async () => {}}
+        onIncrementCheckinValue={async () => {}}
+        onSaveNote={async () => {}}
+        onToggleTask={async () => {}}
+        onQuickAddTask={async () => {}}
+        onScheduleTaskToday={async () => {}}
+        onOpenNewHabit={() => {}}
+        onOpenEditTask={() => {}}
+      />
+    ));
+
+    expect(getOrder()).toEqual(['Zebra', 'Alpha']);
+
+    fireEvent.click(screen.getByRole('button', { name: /sort scheduled habits/i }));
+    fireEvent.click(screen.getByRole('option', { name: /unfinished first/i }));
+    expect(getOrder()).toEqual(['Alpha', 'Zebra']);
+
+    fireEvent.click(screen.getByRole('button', { name: /sort scheduled habits/i }));
+    fireEvent.click(screen.getByRole('option', { name: /default order/i }));
+    expect(getOrder()).toEqual(['Zebra', 'Alpha']);
+
+    fireEvent.click(screen.getByRole('button', { name: /sort scheduled habits/i }));
+    fireEvent.click(screen.getByRole('option', { name: /reminder time/i }));
+    expect(getOrder()).toEqual(['Alpha', 'Zebra']);
+  });
 });
 
 describe('HabitsView', () => {
@@ -228,7 +305,7 @@ describe('HabitsView', () => {
     };
 
     render(() => (
-      <HabitsView
+      <TestHabitsView
         snapshot={snapshot}
         todayDay={TODAY}
         onCreateHabit={onCreateHabit}
@@ -262,6 +339,44 @@ describe('HabitsView', () => {
     expect(screen.getByText('Old Habit')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /restore old habit/i }));
     expect(onToggleArchive).toHaveBeenCalledTimes(2);
+  });
+
+  it('sorts active habits via the Habits sort selector', () => {
+    const snapshot: DomainSnapshot = {
+      habits: [
+        makeHabit({ id: 'h-1', name: 'Zebra', createdAt: 100 }),
+        makeHabit({ id: 'h-2', name: 'Alpha', createdAt: 200 }),
+      ],
+      checkins: [{ habitId: 'h-2', dayIndex: TODAY, done: true, updatedAt: 1000 }],
+      notes: [],
+      tasks: [],
+    };
+
+    const getOrder = () => screen.getAllByRole('heading', { level: 2 }).map((el) => el.textContent);
+
+    render(() => (
+      <TestHabitsView
+        snapshot={snapshot}
+        todayDay={TODAY}
+        onCreateHabit={() => {}}
+        onEditHabit={() => {}}
+        onToggleArchive={async () => {}}
+      />
+    ));
+
+    expect(getOrder()).toEqual(['Zebra', 'Alpha']);
+
+    fireEvent.click(screen.getByRole('button', { name: /sort habits/i }));
+    fireEvent.click(screen.getByRole('option', { name: /newest first/i }));
+    expect(getOrder()).toEqual(['Alpha', 'Zebra']);
+
+    fireEvent.click(screen.getByRole('button', { name: /sort habits/i }));
+    fireEvent.click(screen.getByRole('option', { name: /default order/i }));
+    expect(getOrder()).toEqual(['Zebra', 'Alpha']);
+
+    fireEvent.click(screen.getByRole('button', { name: /sort habits/i }));
+    fireEvent.click(screen.getByRole('option', { name: /30d rate: highest/i }));
+    expect(getOrder()).toEqual(['Alpha', 'Zebra']);
   });
 });
 
@@ -304,7 +419,7 @@ describe('TasksView', () => {
     };
 
     render(() => (
-      <TasksView
+      <TestTasksView
         snapshot={snapshot}
         todayDay={TODAY}
         statusFilter={[...OPEN_TASK_BUCKETS]}
@@ -351,7 +466,7 @@ describe('TasksView', () => {
   it('renders closed-status tasks and empty-selection recovery buttons', () => {
     const onChangeStatusFilter = vi.fn();
     render(() => (
-      <TasksView
+      <TestTasksView
         snapshot={{ habits: [], checkins: [], notes: [], tasks: [] }}
         todayDay={TODAY}
         statusFilter={[]}
@@ -372,5 +487,133 @@ describe('TasksView', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /show all statuses/i }));
     expect(onChangeStatusFilter).toHaveBeenCalledWith('all');
+  });
+
+  it('renders safely without crashing when view-data props are null', () => {
+    const { container } = render(() => (
+      <>
+        <TodayView
+          todayDay={TODAY}
+          goalsExpanded={true}
+          todayData={null}
+          sortMode="default"
+          onChangeSortMode={() => {}}
+          onToggleGoalsExpanded={() => {}}
+          onToggleCheckin={async () => {}}
+          onSetCheckinValue={async () => {}}
+          onIncrementCheckinValue={async () => {}}
+          onSaveNote={async () => {}}
+          onToggleTask={async () => {}}
+          onQuickAddTask={async () => {}}
+          onScheduleTaskToday={async () => {}}
+          onOpenNewHabit={() => {}}
+          onOpenEditTask={() => {}}
+        />
+        <HabitsView
+          todayDay={TODAY}
+          habitsData={null}
+          sortMode="default"
+          onChangeSortMode={() => {}}
+          onCreateHabit={() => {}}
+          onEditHabit={() => {}}
+          onToggleArchive={async () => {}}
+        />
+        <TasksView
+          todayDay={TODAY}
+          statusFilter="all"
+          tasksData={null}
+          onChangeStatusFilter={() => {}}
+          sortMode="default"
+          onChangeSortMode={() => {}}
+          onCreateTask={() => {}}
+          onEditTask={() => {}}
+          onToggleTask={async () => {}}
+          onScheduleTaskToday={async () => {}}
+          onDeleteTask={async () => {}}
+        />
+      </>
+    ));
+    expect(container.textContent).toBe('');
+  });
+});
+
+describe('Board selectors reactive habit sorting', () => {
+  it('re-sorts Today and Habits selectors reactively on sortMode and slot time changes', () => {
+    createRoot((dispose) => {
+      try {
+        const habits: Habit[] = [
+          makeHabit({
+            id: 'h-z',
+            name: 'Zeta',
+            createdAt: 100,
+            startDay: TODAY - 5,
+            reminderSlotIds: ['s-z'],
+          }),
+          makeHabit({
+            id: 'h-a',
+            name: 'Alpha',
+            createdAt: 200,
+            startDay: TODAY - 5,
+            reminderSlotIds: ['s-a'],
+          }),
+        ];
+        const [slots, setSlots] = createSignal<ReminderSlot[]>([
+          { id: 's-z', label: 'Late', time: '20:00', deletedAt: null, createdAt: 1, updatedAt: 1 },
+          { id: 's-a', label: 'Early', time: '07:00', deletedAt: null, createdAt: 2, updatedAt: 2 },
+        ]);
+        const [snapshot] = createSignal<DomainSnapshot>({
+          habits,
+          checkins: [
+            { habitId: 'h-z', dayIndex: TODAY, done: true, updatedAt: 1 },
+            { habitId: 'h-a', dayIndex: TODAY - 1, done: true, updatedAt: 2 },
+            { habitId: 'h-a', dayIndex: TODAY - 2, done: true, updatedAt: 3 },
+          ],
+          notes: [],
+          tasks: [],
+        });
+
+        const [todaySort, setTodaySort] = createSignal<TodayHabitSortMode>('default');
+        const [habitsSort, setHabitsSort] = createSignal<HabitsSortMode>('default');
+
+        const todaySelector = createTodayDataSelector({
+          isActive: () => true,
+          snapshot,
+          reminderSlots: slots,
+          todayDay: () => TODAY,
+          sortMode: todaySort,
+        });
+        const habitsSelector = createHabitsDataSelector({
+          isActive: () => true,
+          snapshot,
+          reminderSlots: slots,
+          todayDay: () => TODAY,
+          sortMode: habitsSort,
+        });
+
+        expect(todaySelector()?.scheduledHabits.map((h) => h.id)).toEqual(['h-z', 'h-a']);
+        setTodaySort('unfinished_first');
+        expect(todaySelector()?.scheduledHabits.map((h) => h.id)).toEqual(['h-a', 'h-z']);
+
+        setTodaySort('reminder_time');
+        expect(todaySelector()?.scheduledHabits.map((h) => h.id)).toEqual(['h-a', 'h-z']);
+
+        // Updating reminder slot time re-sorts without mutating habits
+        setSlots([
+          { id: 's-z', label: 'Dawn', time: '05:30', deletedAt: null, createdAt: 1, updatedAt: 3 },
+          { id: 's-a', label: 'Early', time: '07:00', deletedAt: null, createdAt: 2, updatedAt: 2 },
+        ]);
+        expect(todaySelector()?.scheduledHabits.map((h) => h.id)).toEqual(['h-z', 'h-a']);
+
+        expect(habitsSelector()?.activeHabits.map((h) => h.id)).toEqual(['h-z', 'h-a']);
+        setHabitsSort('newest');
+        expect(habitsSelector()?.activeHabits.map((h) => h.id)).toEqual(['h-a', 'h-z']);
+        setHabitsSort('rate_desc');
+        expect(habitsSelector()?.activeHabits.map((h) => h.id)).toEqual(['h-a', 'h-z']);
+        setHabitsSort('reminder_time');
+        expect(habitsSelector()?.activeHabits.map((h) => h.id)).toEqual(['h-z', 'h-a']);
+      } finally {
+        dispose();
+      }
+    });
   });
 });

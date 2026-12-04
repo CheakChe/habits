@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { onTestFinished, test } from 'vitest';
 import { CalendarReminderService } from '../src/sync/calendar-reminder-service';
 import { DomainSnapshot, Habit } from '../src/types/domain';
 import { CivilCalendar } from '../src/utils/civil-calendar';
@@ -35,16 +35,12 @@ function makePrefs(overrides?: Partial<ReminderPreferences>): ReminderPreference
   };
 }
 
-test('ReminderPlanner normalizes reminder time, horizon days, taskReminderSlotId, and stored preferences', () => {
+test('ReminderPlanner normalizes reminder time, horizon days, and stored preferences', () => {
   assert.equal(ReminderPlanner.normalizeTime('9:05'), '09:05');
   assert.equal(ReminderPlanner.normalizeTime(' 23:59 '), '23:59');
   assert.equal(ReminderPlanner.normalizeTime('24:00'), '20:00');
   assert.equal(ReminderPlanner.normalizeTime('12:60'), '20:00');
   assert.equal(ReminderPlanner.normalizeTime(null), '20:00');
-
-  assert.equal(ReminderPlanner.normalizeTaskReminderSlotId('  slot-morning  '), 'slot-morning');
-  assert.equal(ReminderPlanner.normalizeTaskReminderSlotId('   '), null);
-  assert.equal(ReminderPlanner.normalizeTaskReminderSlotId(null), null);
 
   assert.equal(ReminderPlanner.normalizeHorizonDays(1), 1);
   assert.equal(ReminderPlanner.normalizeHorizonDays(0), 1);
@@ -56,7 +52,6 @@ test('ReminderPlanner normalizes reminder time, horizon days, taskReminderSlotId
   const normalized = ReminderPlanner.normalizePreferences({
     badgeEnabled: false,
     calendarEnabled: true,
-    taskReminderSlotId: '  slot-evening  ',
     horizonDays: 10,
     calendarId: '  cal-123  ',
     calendarTimeZone: ' Europe/Moscow ',
@@ -66,7 +61,6 @@ test('ReminderPlanner normalizes reminder time, horizon days, taskReminderSlotId
   assert.deepEqual(normalized, {
     badgeEnabled: false,
     calendarEnabled: true,
-    taskReminderSlotId: 'slot-evening',
     horizonDays: 7,
     calendarId: 'cal-123',
     calendarTimeZone: 'Europe/Moscow',
@@ -268,7 +262,7 @@ test('ReminderPlanner buildDesiredEvents enforces strict opt-in, omits today whe
     ReminderPlanner.buildDesiredEvents(
       unassignedSnap,
       MONDAY_DAY,
-      { taskReminderSlotId: null, horizonDays: 3 },
+      { horizonDays: 3 },
       'Europe/Berlin'
     ),
     []
@@ -311,6 +305,7 @@ test('ReminderPlanner buildDesiredEvents enforces strict opt-in, omits today whe
         repeatable: false,
         status: 'open',
         completedDay: null,
+        reminderSlotIds: ['slot-late'],
         deletedAt: null,
         createdAt: 1000,
         updatedAt: 1000,
@@ -321,7 +316,7 @@ test('ReminderPlanner buildDesiredEvents enforces strict opt-in, omits today whe
   const events = ReminderPlanner.buildDesiredEvents(
     snapshot,
     MONDAY_DAY,
-    { taskReminderSlotId: 'slot-late', horizonDays: 3 },
+    { horizonDays: 3 },
     'Europe/Berlin'
   );
 
@@ -340,23 +335,27 @@ test('ReminderPlanner buildDesiredEvents enforces strict opt-in, omits today whe
   assert.equal(tueEvent.startDateTime, '2026-11-17T23:55:00');
   assert.equal(tueEvent.endDateTime, '2026-11-18T00:10:00');
   assert.equal(tueEvent.timeZone, 'Europe/Berlin');
+  assert.equal(tueEvent.habitsCount, 1);
+  assert.equal(tueEvent.tasksCount, 0);
   assert.match(tueEvent.summary, /Habits \(Night Check\).*1 habit planned/);
 
   const wedEvent = events[1];
+  assert.equal(wedEvent.habitsCount, 1);
+  assert.equal(wedEvent.tasksCount, 1);
   assert.match(wedEvent.summary, /1 habit & 1 task planned/);
   assert.match(wedEvent.description, /Submit tax form/);
 
-  // Changing slot time or taskReminderSlotId changes state signature
+  // Changing horizon or slot time changes state signature
   const sig1 = ReminderPlanner.computeStateSignature(
     snapshot,
     MONDAY_DAY,
-    { taskReminderSlotId: 'slot-late', horizonDays: 3 },
+    { horizonDays: 3 },
     'Europe/Berlin'
   );
   const sig2 = ReminderPlanner.computeStateSignature(
     snapshot,
     MONDAY_DAY,
-    { taskReminderSlotId: null, horizonDays: 3 },
+    { horizonDays: 1 },
     'Europe/Berlin'
   );
   const sig3 = ReminderPlanner.computeStateSignature(
@@ -365,16 +364,16 @@ test('ReminderPlanner buildDesiredEvents enforces strict opt-in, omits today whe
       reminderSlots: [{ ...lateSlot, time: '21:00', updatedAt: 200 }],
     },
     MONDAY_DAY,
-    { taskReminderSlotId: 'slot-late', horizonDays: 3 },
+    { horizonDays: 3 },
     'Europe/Berlin'
   );
   assert.notEqual(sig1, sig2);
   assert.notEqual(sig1, sig3);
 });
 
-test('ReminderPlanner syncAppBadge sets positive counts, clears on zero/null, and falls back safely', async (t) => {
+test('ReminderPlanner syncAppBadge sets positive counts, clears on zero/null, and falls back safely', async () => {
   const prevNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
-  t.after(() => {
+  onTestFinished(() => {
     if (prevNavigatorDesc) {
       Object.defineProperty(globalThis, 'navigator', prevNavigatorDesc);
     } else {
@@ -431,9 +430,9 @@ test('ReminderPlanner syncAppBadge sets positive counts, clears on zero/null, an
   assert.equal(await ReminderPlanner.syncAppBadge(3), false);
 });
 
-test('ReminderPlanner inspects and requests Notification permission for iOS App Badging safely', async (t) => {
+test('ReminderPlanner inspects and requests Notification permission for iOS App Badging safely', async () => {
   const originalNotification = globalThis.Notification;
-  t.after(() => {
+  onTestFinished(() => {
     if (originalNotification === undefined) {
       delete (globalThis as { Notification?: unknown }).Notification;
     } else {
@@ -469,9 +468,9 @@ test('ReminderPlanner inspects and requests Notification permission for iOS App 
   assert.equal(ReminderPlanner.getNotificationPermission(), 'granted');
 });
 
-test('CalendarReminderService enforces google auth and prepares/applies initial calendar creation + event cleanup', async (t) => {
+test('CalendarReminderService enforces google auth and prepares/applies initial calendar creation + event cleanup', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -505,7 +504,7 @@ test('CalendarReminderService enforces google auth and prepares/applies initial 
     notes: [],
     tasks: [],
   };
-  const prefs = makePrefs({ calendarEnabled: true, horizonDays: 2, taskReminderSlotId: null });
+  const prefs = makePrefs({ calendarEnabled: true, horizonDays: 2 });
 
   await assert.rejects(
     () => service.prepareSyncPlan('guest', 'tok', snap, MONDAY_DAY, prefs, 'UTC'),
@@ -588,9 +587,9 @@ test('CalendarReminderService enforces google auth and prepares/applies initial 
   );
 });
 
-test('CalendarReminderService deletes stale/completed events, updates changed days, keeps matching signatures, and supports calendar deletion', async (t) => {
+test('CalendarReminderService deletes stale/completed events, updates changed days, keeps matching signatures, and supports calendar deletion', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -632,7 +631,6 @@ test('CalendarReminderService deletes stale/completed events, updates changed da
     calendarEnabled: true,
     calendarId: 'cal-xyz',
     horizonDays: 2, // TUESDAY_DAY + WEDNESDAY_DAY
-    taskReminderSlotId: null,
   });
 
   const requests: Array<{ method: string; url: string }> = [];
@@ -779,9 +777,9 @@ test('CalendarReminderService deletes stale/completed events, updates changed da
   assert.equal(attempts, 1);
 });
 
-test('CalendarReminderService reuses existing secondary calendar on a second device and removes duplicates', async (t) => {
+test('CalendarReminderService reuses existing secondary calendar on a second device and removes duplicates', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -820,7 +818,6 @@ test('CalendarReminderService reuses existing secondary calendar on a second dev
     calendarEnabled: true,
     calendarId: null,
     horizonDays: 1,
-    taskReminderSlotId: null,
   });
 
   const deletedCalendarUrls: string[] = [];
@@ -885,9 +882,9 @@ test('CalendarReminderService reuses existing secondary calendar on a second dev
   assert.equal(deletedCalendarUrls.length, 1);
 });
 
-test('CalendarReminderService prioritizes synced calendarId and removes duplicate app calendars without touching Drive metadata', async (t) => {
+test('CalendarReminderService prioritizes synced calendarId and removes duplicate app calendars without touching Drive metadata', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -926,7 +923,6 @@ test('CalendarReminderService prioritizes synced calendarId and removes duplicat
     calendarEnabled: true,
     calendarId: 'cal-pc',
     horizonDays: 1,
-    taskReminderSlotId: null,
   });
 
   const deletedCalendars: string[] = [];
@@ -1023,12 +1019,7 @@ test('ReminderPlanner skips off-schedule weekdays for flexible weekly habits', (
 
   // Starting Friday with horizonDays=4 (Fri, Sat, Sun, next Mon):
   // Fri (offset 0) & next Mon (offset 3) should have events; Sat & Sun should be omitted.
-  const events = ReminderPlanner.buildDesiredEvents(
-    snap,
-    friday,
-    { taskReminderSlotId: null, horizonDays: 4 },
-    'UTC'
-  );
+  const events = ReminderPlanner.buildDesiredEvents(snap, friday, { horizonDays: 4 }, 'UTC');
   assert.deepEqual(
     events.map((e) => e.dayIndex),
     [friday, nextMonday]
@@ -1076,12 +1067,7 @@ test('ReminderPlanner buildDesiredEvents resolves scheduleHistory changes across
     tasks: [],
   };
 
-  const events = ReminderPlanner.buildDesiredEvents(
-    snap,
-    MONDAY_DAY,
-    { taskReminderSlotId: null, horizonDays: 3 },
-    'UTC'
-  );
+  const events = ReminderPlanner.buildDesiredEvents(snap, MONDAY_DAY, { horizonDays: 3 }, 'UTC');
 
   assert.deepEqual(
     events.map((e) => e.dayIndex),
@@ -1149,9 +1135,9 @@ test('ReminderPlanner evaluates measured habit checkins against active dailyTarg
   assert.equal(tueDone.unfinishedHabitsCount, 0);
 });
 
-test('ReminderPlanner and CalendarReminderService support multiple dynamic slots, taskReminderSlotId, tombstoned slots, and per-slot event sync', async (t) => {
+test('ReminderPlanner and CalendarReminderService support multiple dynamic slots, per-task slots, tombstoned slots, and per-slot event sync', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -1231,6 +1217,20 @@ test('ReminderPlanner and CalendarReminderService support multiple dynamic slots
         repeatable: false,
         status: 'open',
         completedDay: null,
+        reminderSlotIds: ['slot-morning', 'slot-deleted'],
+        deletedAt: null,
+        createdAt: 1000,
+        updatedAt: 1000,
+      },
+      {
+        id: 't-11',
+        title: 'No Reminder Task',
+        note: '',
+        dueDay: MONDAY_DAY,
+        done: false,
+        repeatable: false,
+        status: 'open',
+        completedDay: null,
         deletedAt: null,
         createdAt: 1000,
         updatedAt: 1000,
@@ -1245,36 +1245,28 @@ test('ReminderPlanner and CalendarReminderService support multiple dynamic slots
     ['slot-morning', 'slot-evening']
   );
 
-  // Horizon 1 day with taskReminderSlotId='slot-morning' emits 2 events for Monday:
-  // Morning: Vitamins + Call bank (No Reminder Habit excluded)
+  // Horizon 1 day emits 2 events for Monday:
+  // Morning: Vitamins + Call bank (No Reminder Habit and No Reminder Task excluded)
   // Evening: Vitamins + Journal
-  const desired = ReminderPlanner.buildDesiredEvents(
-    snap,
-    MONDAY_DAY,
-    { taskReminderSlotId: 'slot-morning', horizonDays: 1 },
-    'UTC'
-  );
+  const desired = ReminderPlanner.buildDesiredEvents(snap, MONDAY_DAY, { horizonDays: 1 }, 'UTC');
   assert.equal(desired.length, 2);
   assert.equal(desired[0].slotId, 'slot-morning');
   assert.equal(desired[0].startDateTime, '2026-11-16T08:30:00');
+  assert.equal(desired[0].habitsCount, 1);
+  assert.equal(desired[0].tasksCount, 1);
   assert.match(desired[0].summary, /Habits \(Morning\) — 1 habit & 1 task left today/);
   assert.match(desired[0].description, /Vitamins/);
   assert.match(desired[0].description, /Call bank/);
   assert.doesNotMatch(desired[0].description, /No Reminder Habit/);
+  assert.doesNotMatch(desired[0].description, /No Reminder Task/);
 
   assert.equal(desired[1].slotId, 'slot-evening');
   assert.equal(desired[1].startDateTime, '2026-11-16T21:00:00');
+  assert.equal(desired[1].habitsCount, 2);
+  assert.equal(desired[1].tasksCount, 0);
   assert.match(desired[1].summary, /Habits \(Evening\) — 2 habits left today/);
   assert.doesNotMatch(desired[1].description, /Call bank/);
-
-  // Deleted taskReminderSlotId is ignored safely
-  const desiredDeletedTaskSlot = ReminderPlanner.buildDesiredEvents(
-    snap,
-    MONDAY_DAY,
-    { taskReminderSlotId: 'slot-deleted', horizonDays: 1 },
-    'UTC'
-  );
-  assert.doesNotMatch(desiredDeletedTaskSlot[0].description, /Call bank/);
+  assert.doesNotMatch(desired[1].description, /No Reminder Task/);
 
   // CalendarReminderService matches existing events by (dayIndex, slotId), deletes removed slot & duplicate slot events
   globalThis.fetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -1350,7 +1342,6 @@ test('ReminderPlanner and CalendarReminderService support multiple dynamic slots
     makePrefs({
       calendarEnabled: true,
       calendarId: 'cal-multi',
-      taskReminderSlotId: 'slot-morning',
       horizonDays: 1,
     }),
     'UTC'
@@ -1366,9 +1357,9 @@ test('ReminderPlanner and CalendarReminderService support multiple dynamic slots
   );
 });
 
-test('CalendarReminderService handles paginated calendarList/events, 404/401 errors, and ReminderPlanner slot edge cases', async (t) => {
+test('CalendarReminderService handles paginated calendarList/events, 404/401 errors, and ReminderPlanner slot edge cases', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -1376,7 +1367,6 @@ test('CalendarReminderService handles paginated calendarList/events, 404/401 err
   assert.equal(ReminderPlanner.isAppBadgeSupported(), false);
   assert.equal(ReminderPlanner.isStandalonePwa(), false);
   assert.equal(ReminderPlanner.resolveCalendarTimeZone('Invalid/TZ'), 'UTC');
-  assert.equal(ReminderPlanner.normalizeTaskReminderSlotId('   '), null);
   assert.equal(ReminderPlanner.normalizeHorizonDays(99), 7);
   assert.equal(ReminderPlanner.normalizeHorizonDays(-5), 1);
 
@@ -1474,9 +1464,9 @@ test('CalendarReminderService handles paginated calendarList/events, 404/401 err
   );
 });
 
-test('CalendarReminderService handles calendarList 403 via stored calendarId and patches secondary calendar timezone', async (t) => {
+test('CalendarReminderService handles calendarList 403 via stored calendarId and patches secondary calendar timezone', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -1526,9 +1516,9 @@ test('CalendarReminderService handles calendarList 403 via stored calendarId and
   assert.equal(applied.timeZone, 'Europe/Kyiv');
 });
 
-test('CalendarReminderService handles 404 stored calendar fallback and 403 insufficient scope errors', async (t) => {
+test('CalendarReminderService handles 404 stored calendar fallback and 403 insufficient scope errors', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -1578,7 +1568,7 @@ test('CalendarReminderService handles 404 stored calendar fallback and 403 insuf
   );
 });
 
-test('ReminderPlanner plans per-task reminderSlotIds independently and overrides global default slot', () => {
+test('ReminderPlanner plans per-task reminderSlotIds strictly opt-in and excludes unassigned tasks', () => {
   const snap: DomainSnapshot = {
     reminderSlots: [
       {
@@ -1634,7 +1624,7 @@ test('ReminderPlanner plans per-task reminderSlotIds independently and overrides
       },
       {
         id: 't-2',
-        title: 'Task using default fallback',
+        title: 'Unassigned task',
         note: '',
         dueDay: MONDAY_DAY,
         done: false,
@@ -1655,39 +1645,20 @@ test('ReminderPlanner plans per-task reminderSlotIds independently and overrides
   ]);
   assert.deepEqual(ReminderPlanner.getTaskActiveSlotIds(snap.tasks[1], activeSet), []);
 
-  // When default task slot is null: only task 1 (explicit slots) schedules into Morning & Evening
-  const noDefaultEvents = ReminderPlanner.buildDesiredEvents(
-    snap,
-    MONDAY_DAY,
-    { taskReminderSlotId: null, horizonDays: 1 },
-    'UTC'
-  );
+  const events = ReminderPlanner.buildDesiredEvents(snap, MONDAY_DAY, { horizonDays: 1 }, 'UTC');
   assert.deepEqual(
-    noDefaultEvents.map((e) => e.slotId),
+    events.map((e) => e.slotId),
     ['slot-morning', 'slot-evening']
   );
-  assert.match(noDefaultEvents[0].description, /Task with explicit slots/);
-  assert.doesNotMatch(noDefaultEvents[0].description, /Task using default fallback/);
-  assert.match(noDefaultEvents[1].description, /Task with explicit slots/);
-
-  // When default task slot is slot-noon: task 1 still uses only Morning & Evening (override), task 2 uses Noon
-  const withDefaultEvents = ReminderPlanner.buildDesiredEvents(
-    snap,
-    MONDAY_DAY,
-    { taskReminderSlotId: 'slot-noon', horizonDays: 1 },
-    'UTC'
-  );
-  assert.deepEqual(
-    withDefaultEvents.map((e) => e.slotId),
-    ['slot-morning', 'slot-noon', 'slot-evening']
-  );
-  assert.match(withDefaultEvents[1].description, /Task using default fallback/);
-  assert.doesNotMatch(withDefaultEvents[1].description, /Task with explicit slots/);
+  assert.match(events[0].description, /Task with explicit slots/);
+  assert.doesNotMatch(events[0].description, /Unassigned task/);
+  assert.match(events[1].description, /Task with explicit slots/);
+  assert.doesNotMatch(events[1].description, /Unassigned task/);
 });
 
-test('CalendarReminderService.deleteAllAppCalendars deletes all app calendars including knownCalendarId and tolerates 404', async (t) => {
+test('CalendarReminderService.deleteAllAppCalendars deletes all app calendars including knownCalendarId and tolerates 404', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 

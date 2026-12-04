@@ -1,8 +1,8 @@
 import { For, JSX, Show, createMemo } from 'solid-js';
 import { AdvancedAnalyticsReport } from '../../../utils/advanced-analytics';
 import { CivilCalendar } from '../../../utils/civil-calendar';
-import { DateRangeResolver } from '../../../utils/date-range';
-import { HabitSchedule } from '../../../utils/habit-schedule';
+import { formatDateRangeLabel } from '../../../utils/date-range';
+import { formatHabitNumericValue } from '../../../utils/habit-schedule';
 import { HabitBadge } from '../../HabitBadge';
 
 interface ResilienceSectionProps {
@@ -56,7 +56,7 @@ export function ResilienceSection(props: ResilienceSectionProps): JSX.Element {
         <h2 class="font-display text-lg font-semibold text-ink">Habit Resilience &amp; Behavior</h2>
         <span class="font-mono text-xs text-ink-subtle tabular-nums">
           {props.rangeLabel} ·{' '}
-          {DateRangeResolver.formatRangeLabel(props.effectiveRangeStart, props.effectiveRangeEnd)}
+          {formatDateRangeLabel(props.effectiveRangeStart, props.effectiveRangeEnd)}
         </span>
       </div>
 
@@ -477,7 +477,7 @@ export function ResilienceSection(props: ResilienceSectionProps): JSX.Element {
                           <span class="font-mono text-ink-subtle tabular-nums">
                             Best:{' '}
                             <span class="text-ink">
-                              {HabitSchedule.formatNumericValue(item.bestDayValue)}
+                              {formatHabitNumericValue(item.bestDayValue)}
                               {u()}
                             </span>
                             {item.bestDayIndex !== null

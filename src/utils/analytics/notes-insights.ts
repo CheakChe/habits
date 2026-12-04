@@ -1,6 +1,7 @@
-import { Habit, HabitNote, compareEntityStrings } from '../../types/domain';
+import { Habit, HabitNote } from '../../types/domain';
 import { CivilCalendar } from '../civil-calendar';
-import { HabitSchedule } from '../habit-schedule';
+import { compareEntityStrings } from '../entity-helpers';
+import { getHabitScheduleAtDay } from '../habit-schedule';
 import { NoteInsightEntry, NoteKeywordStat, NotesInsightsSummary } from './types';
 
 const STOP_WORDS = new Set([
@@ -132,7 +133,7 @@ export function computeNotesInsights(
 
     const doneSet = doneByHabit.get(habit.id) ?? new Set<number>();
     const isDone = doneSet.has(note.dayIndex);
-    const sched = HabitSchedule.getAtDay(habit, note.dayIndex);
+    const sched = getHabitScheduleAtDay(habit, note.dayIndex);
     const isScheduled =
       sched.weeklyTarget !== null
         ? CivilCalendar.isScheduled(sched.weekdays & 0x7f || 0x7f, note.dayIndex)

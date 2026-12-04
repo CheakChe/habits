@@ -8,7 +8,7 @@ import { HistoryRangePicker } from '../../src/ui/controls/HistoryRangePicker';
 import { MeasuredQuickControls } from '../../src/ui/controls/MeasuredQuickControls';
 import { OfflineBanner, PWAInstallButton } from '../../src/ui/PwaControls';
 import { CivilCalendar } from '../../src/utils/civil-calendar';
-import { DateRangeResolver } from '../../src/utils/date-range';
+import { resolveDateRange } from '../../src/utils/date-range';
 
 const TODAY = CivilCalendar.fromLocalDate(2026, 11, 25);
 
@@ -110,7 +110,7 @@ describe('Controls & PWA', () => {
     const onSelectPreset = vi.fn();
     const onSelectCustomRange = vi.fn();
     const onChangeTimeZone = vi.fn();
-    const resolved = DateRangeResolver.resolve('last_30', TODAY);
+    const resolved = resolveDateRange('last_30', TODAY);
 
     render(() => (
       <HistoryRangePicker
@@ -190,7 +190,7 @@ describe('Controls & PWA', () => {
     const onSelectPreset = vi.fn();
     const onSelectCustomRange = vi.fn();
     const onChangeTimeZone = vi.fn();
-    const resolved = DateRangeResolver.resolve('custom', TODAY, {
+    const resolved = resolveDateRange('custom', TODAY, {
       customStartDay: TODAY - 5,
       customEndDay: TODAY,
     });
@@ -245,7 +245,7 @@ describe('Controls & PWA', () => {
     Object.defineProperty(window, 'innerWidth', { value: 375, configurable: true });
     try {
       const onSelectCustomRange = vi.fn();
-      const resolved = DateRangeResolver.resolve('last_30', TODAY);
+      const resolved = resolveDateRange('last_30', TODAY);
 
       render(() => (
         <HistoryRangePicker

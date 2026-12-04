@@ -1,6 +1,6 @@
-import { DomainSnapshot, SessionMode } from '../types/domain';
-import { ReminderPreferences } from '../utils/reminder-planner';
-import {
+import type { DomainSnapshot, SessionMode } from '../types/domain';
+import type { ReminderPreferences } from '../utils/reminder-planner';
+import type {
   CalendarSyncApplyResult,
   CalendarSyncExecutor,
   CalendarSyncPlan,
@@ -9,10 +9,24 @@ import {
 export type { CalendarSyncApplyResult, CalendarSyncPlan };
 
 export class CalendarReminderService {
-  private readonly executor: CalendarSyncExecutor;
+  private executor: CalendarSyncExecutor | null;
+  private executorPromise: Promise<CalendarSyncExecutor> | null = null;
 
-  constructor(executor: CalendarSyncExecutor = new CalendarSyncExecutor()) {
-    this.executor = executor;
+  constructor(executor?: CalendarSyncExecutor) {
+    this.executor = executor ?? null;
+  }
+
+  private async getExecutor(): Promise<CalendarSyncExecutor> {
+    if (this.executor) return this.executor;
+    if (!this.executorPromise) {
+      this.executorPromise = import('./calendar-sync-executor').then(
+        ({ CalendarSyncExecutor: Executor }) => {
+          this.executor = new Executor();
+          return this.executor;
+        }
+      );
+    }
+    return this.executorPromise;
   }
 
   public async prepareSyncPlan(
@@ -23,14 +37,8 @@ export class CalendarReminderService {
     prefs: ReminderPreferences,
     trackerTimeZone: string
   ): Promise<CalendarSyncPlan> {
-    return this.executor.prepareSyncPlan(
-      mode,
-      accessToken,
-      snapshot,
-      todayDay,
-      prefs,
-      trackerTimeZone
-    );
+    const executor = await this.getExecutor();
+    return executor.prepareSyncPlan(mode, accessToken, snapshot, todayDay, prefs, trackerTimeZone);
   }
 
   public async applySyncPlan(
@@ -38,7 +46,8 @@ export class CalendarReminderService {
     accessToken: string | null,
     plan: CalendarSyncPlan
   ): Promise<CalendarSyncApplyResult> {
-    return this.executor.applySyncPlan(mode, accessToken, plan);
+    const executor = await this.getExecutor();
+    return executor.applySyncPlan(mode, accessToken, plan);
   }
 
   public async deleteReminderCalendar(
@@ -46,7 +55,8 @@ export class CalendarReminderService {
     accessToken: string | null,
     calendarId: string
   ): Promise<void> {
-    await this.executor.deleteReminderCalendar(mode, accessToken, calendarId);
+    const executor = await this.getExecutor();
+    await executor.deleteReminderCalendar(mode, accessToken, calendarId);
   }
 
   public async deleteAllAppCalendars(
@@ -54,6 +64,7 @@ export class CalendarReminderService {
     accessToken: string | null,
     knownCalendarId: string | null = null
   ): Promise<number> {
-    return this.executor.deleteAllAppCalendars(mode, accessToken, knownCalendarId);
+    const executor = await this.getExecutor();
+    return executor.deleteAllAppCalendars(mode, accessToken, knownCalendarId);
   }
 }

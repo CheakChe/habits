@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { onTestFinished, test } from 'vitest';
 import assert from 'node:assert/strict';
 import { SessionManager, WORKSPACE_SCOPES } from '../src/auth/session-manager';
 
@@ -270,7 +270,7 @@ test('SessionManager handles missing clientId, concurrent sign-in, superseded re
   );
 });
 
-test('SessionManager tolerates storage exceptions, missing GIS after script load, and defaultLoadGisScript DOM lifecycle', async (t) => {
+test('SessionManager tolerates storage exceptions, missing GIS after script load, and defaultLoadGisScript DOM lifecycle', async () => {
   const brokenStorage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = {
     getItem() {
       throw new Error('storage disabled');
@@ -298,7 +298,7 @@ test('SessionManager tolerates storage exceptions, missing GIS after script load
   // Stub minimal document & window to exercise defaultLoadGisScript success & error
   const prevDoc = (globalThis as Record<string, unknown>).document;
   const prevWin = (globalThis as Record<string, unknown>).window;
-  t.after(() => {
+  onTestFinished(() => {
     if (prevDoc === undefined) delete (globalThis as Record<string, unknown>).document;
     else Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true });
     if (prevWin === undefined) delete (globalThis as Record<string, unknown>).window;
@@ -388,10 +388,10 @@ test('SessionManager tolerates storage exceptions, missing GIS after script load
   assert.equal(tok, 'dom-tok');
 });
 
-test('SessionManager handles defaultLoadGisScript 10s timeout (both reject and recovery), superseded requestGisToken, and fetchDriveUserEmail timeouts/errors', async (t) => {
+test('SessionManager handles defaultLoadGisScript 10s timeout (both reject and recovery), superseded requestGisToken, and fetchDriveUserEmail timeouts/errors', async () => {
   const prevDoc = (globalThis as Record<string, unknown>).document;
   const prevWin = (globalThis as Record<string, unknown>).window;
-  t.after(() => {
+  onTestFinished(() => {
     if (prevDoc === undefined) delete (globalThis as Record<string, unknown>).document;
     else Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true });
     if (prevWin === undefined) delete (globalThis as Record<string, unknown>).window;
@@ -534,7 +534,7 @@ test('SessionManager handles defaultLoadGisScript 10s timeout (both reject and r
   // 3. fetchDriveUserEmail resilience: 2500ms abort timeout, non-OK HTTP, and invalid JSON fallback
   const prevSetTimeout = globalThis.setTimeout;
   const prevClearTimeout = globalThis.clearTimeout;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.setTimeout = prevSetTimeout;
     globalThis.clearTimeout = prevClearTimeout;
   });
@@ -624,7 +624,7 @@ test('SessionManager handles defaultLoadGisScript 10s timeout (both reject and r
   assert.equal(invalidJsonMgr.getAccountEmail(), 'cached@example.com');
 });
 
-test('SessionManager preloadGisScript skips unconfigured/offline/loaded states, swallows errors, and defaultLoadGisScript deduplicates & cleans up dead script tags', async (t) => {
+test('SessionManager preloadGisScript skips unconfigured/offline/loaded states, swallows errors, and defaultLoadGisScript deduplicates & cleans up dead script tags', async () => {
   // 1. No-op when not using GIS or already loaded
   let loadCount = 0;
   const unconfigured = new SessionManager({
@@ -657,7 +657,7 @@ test('SessionManager preloadGisScript skips unconfigured/offline/loaded states, 
   const prevNav = (globalThis as Record<string, unknown>).navigator;
   const prevDoc = (globalThis as Record<string, unknown>).document;
   const prevWin = (globalThis as Record<string, unknown>).window;
-  t.after(() => {
+  onTestFinished(() => {
     if (prevNav === undefined) delete (globalThis as Record<string, unknown>).navigator;
     else Object.defineProperty(globalThis, 'navigator', { value: prevNav, configurable: true });
     if (prevDoc === undefined) delete (globalThis as Record<string, unknown>).document;

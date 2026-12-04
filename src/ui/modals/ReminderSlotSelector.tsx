@@ -1,9 +1,9 @@
 import { For, JSX, Show, createEffect, createSignal } from 'solid-js';
+import { ReminderSlot } from '../../types/domain';
 import {
-  ReminderSlot,
   normalizeReminderSlotLabel,
   normalizeReminderSlotTime,
-} from '../../types/domain';
+} from '../../utils/domain-normalizers';
 import { ClockIcon, PlusIcon } from '../Icons';
 import { TimePicker } from '../controls/TimePicker';
 

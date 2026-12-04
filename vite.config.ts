@@ -78,7 +78,7 @@ export default defineConfig(({ mode }) => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webmanifest}'],
+          globPatterns: ['**/*.{js,css,html,woff,woff2}'],
           globIgnores: ['**/stats.html'],
           navigateFallbackDenylist: [/\/privacy\.html$/],
           runtimeCaching: [

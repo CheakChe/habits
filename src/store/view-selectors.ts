@@ -1,5 +1,6 @@
-import { Accessor, createRoot } from 'solid-js';
-import {
+import type { Accessor } from 'solid-js';
+import { createRoot } from 'solid-js';
+import type {
   ActiveTab,
   DomainSnapshot,
   Habit,
@@ -10,9 +11,14 @@ import {
   SessionMode,
   Task,
 } from '../types/domain';
-import { AdvancedAnalyticsReport } from '../utils/advanced-analytics';
-import { DateRangePresetId } from '../utils/date-range';
-import { TaskSortMode, TaskStatusFilterSelection } from '../utils/today-board';
+import type { AdvancedAnalyticsReport } from '../utils/advanced-analytics';
+import type { DateRangePresetId } from '../utils/date-range';
+import type {
+  HabitsSortMode,
+  TaskSortMode,
+  TaskStatusFilterSelection,
+  TodayHabitSortMode,
+} from '../utils/today-board';
 import {
   HabitsViewData,
   TasksViewData,
@@ -21,13 +27,8 @@ import {
   createTasksDataSelector,
   createTodayDataSelector,
 } from './board-selectors';
-import {
-  HistoryChartsReport,
-  HistorySummaryReport,
-  createAdvancedReportSelector,
-  createHistoryChartsSelector,
-  createHistorySummarySelector,
-} from './history-selectors';
+import type { HistoryChartsReport, HistorySummaryReport } from './history-selectors';
+import { createDynamicActiveSelector } from './lazy-memo';
 
 export interface StoreViewSelectorsDeps {
   mode: Accessor<SessionMode | null>;
@@ -49,6 +50,8 @@ export interface StoreViewSelectorsDeps {
   historyCustomEndDay: Accessor<number>;
   tasksStatusFilter: Accessor<TaskStatusFilterSelection>;
   tasksSortMode: Accessor<TaskSortMode>;
+  todayHabitsSortMode: Accessor<TodayHabitSortMode>;
+  habitsSortMode: Accessor<HabitsSortMode>;
 }
 
 export interface StoreViewSelectors {
@@ -81,6 +84,7 @@ export function createStoreViewSelectors(deps: StoreViewSelectorsDeps): StoreVie
       reminderSlots: deps.reminderSlots,
       getHabitCheckins: deps.getHabitCheckins,
       todayDay: deps.todayDay,
+      sortMode: deps.todayHabitsSortMode,
     });
 
     const habitsData = createHabitsDataSelector({
@@ -91,6 +95,7 @@ export function createStoreViewSelectors(deps: StoreViewSelectorsDeps): StoreVie
       reminderSlots: deps.reminderSlots,
       getHabitCheckins: deps.getHabitCheckins,
       todayDay: deps.todayDay,
+      sortMode: deps.habitsSortMode,
     });
 
     const tasksData = createTasksDataSelector({
@@ -103,65 +108,83 @@ export function createStoreViewSelectors(deps: StoreViewSelectorsDeps): StoreVie
       sortMode: deps.tasksSortMode,
     });
 
-    const historySummary = createHistorySummarySelector({
-      isActive: () =>
-        isSessionReady() &&
-        deps.activeTab() === 'history' &&
-        hasHistoryData() &&
-        (deps.historySubTab() === 'calendar' || deps.historySubTab() === 'charts'),
-      snapshot: deps.snapshot,
-      habits: deps.habits,
-      checkins: deps.checkins,
-      notes: deps.notes,
-      tasks: deps.tasks,
-      getHabitCheckins: deps.getHabitCheckins,
-      habitFilter: deps.historyHabitFilter,
-      rangePreset: deps.historyRangePreset,
-      customStartDay: deps.historyCustomStartDay,
-      customEndDay: deps.historyCustomEndDay,
-      todayDay: deps.todayDay,
-      timeZone: deps.timeZone,
+    const isHistorySummaryActive = () =>
+      isSessionReady() &&
+      deps.activeTab() === 'history' &&
+      hasHistoryData() &&
+      (deps.historySubTab() === 'calendar' || deps.historySubTab() === 'charts');
+
+    const historySummary = createDynamicActiveSelector(isHistorySummaryActive, async () => {
+      const { createHistorySummarySelector } = await import('./history-summary-selector');
+      return () =>
+        createHistorySummarySelector({
+          isActive: isHistorySummaryActive,
+          snapshot: deps.snapshot,
+          habits: deps.habits,
+          checkins: deps.checkins,
+          notes: deps.notes,
+          tasks: deps.tasks,
+          getHabitCheckins: deps.getHabitCheckins,
+          habitFilter: deps.historyHabitFilter,
+          rangePreset: deps.historyRangePreset,
+          customStartDay: deps.historyCustomStartDay,
+          customEndDay: deps.historyCustomEndDay,
+          todayDay: deps.todayDay,
+          timeZone: deps.timeZone,
+        });
     });
 
-    const chartsReport = createHistoryChartsSelector({
-      isActive: () =>
-        isSessionReady() &&
-        deps.activeTab() === 'history' &&
-        hasHistoryData() &&
-        deps.historySubTab() === 'charts',
-      snapshot: deps.snapshot,
-      habits: deps.habits,
-      checkins: deps.checkins,
-      notes: deps.notes,
-      tasks: deps.tasks,
-      getHabitCheckins: deps.getHabitCheckins,
-      habitFilter: deps.historyHabitFilter,
-      rangePreset: deps.historyRangePreset,
-      customStartDay: deps.historyCustomStartDay,
-      customEndDay: deps.historyCustomEndDay,
-      todayDay: deps.todayDay,
-      timeZone: deps.timeZone,
-      summary: historySummary,
+    const isChartsActive = () =>
+      isSessionReady() &&
+      deps.activeTab() === 'history' &&
+      hasHistoryData() &&
+      deps.historySubTab() === 'charts';
+
+    const chartsReport = createDynamicActiveSelector(isChartsActive, async () => {
+      const { createHistoryChartsSelector } = await import('./history-charts-selector');
+      return () =>
+        createHistoryChartsSelector({
+          isActive: isChartsActive,
+          snapshot: deps.snapshot,
+          habits: deps.habits,
+          checkins: deps.checkins,
+          notes: deps.notes,
+          tasks: deps.tasks,
+          getHabitCheckins: deps.getHabitCheckins,
+          habitFilter: deps.historyHabitFilter,
+          rangePreset: deps.historyRangePreset,
+          customStartDay: deps.historyCustomStartDay,
+          customEndDay: deps.historyCustomEndDay,
+          todayDay: deps.todayDay,
+          timeZone: deps.timeZone,
+          summary: historySummary,
+        });
     });
 
-    const advancedReport = createAdvancedReportSelector({
-      isActive: () =>
-        isSessionReady() &&
-        deps.activeTab() === 'history' &&
-        hasHistoryData() &&
-        deps.historySubTab() === 'advanced',
-      snapshot: deps.snapshot,
-      habits: deps.habits,
-      checkins: deps.checkins,
-      notes: deps.notes,
-      tasks: deps.tasks,
-      getHabitCheckins: deps.getHabitCheckins,
-      habitFilter: deps.historyHabitFilter,
-      rangePreset: deps.historyRangePreset,
-      customStartDay: deps.historyCustomStartDay,
-      customEndDay: deps.historyCustomEndDay,
-      todayDay: deps.todayDay,
-      timeZone: deps.timeZone,
+    const isAdvancedActive = () =>
+      isSessionReady() &&
+      deps.activeTab() === 'history' &&
+      hasHistoryData() &&
+      deps.historySubTab() === 'advanced';
+
+    const advancedReport = createDynamicActiveSelector(isAdvancedActive, async () => {
+      const { createAdvancedReportSelector } = await import('./history-advanced-selector');
+      return () =>
+        createAdvancedReportSelector({
+          isActive: isAdvancedActive,
+          snapshot: deps.snapshot,
+          habits: deps.habits,
+          checkins: deps.checkins,
+          notes: deps.notes,
+          tasks: deps.tasks,
+          getHabitCheckins: deps.getHabitCheckins,
+          habitFilter: deps.historyHabitFilter,
+          rangePreset: deps.historyRangePreset,
+          customStartDay: deps.historyCustomStartDay,
+          customEndDay: deps.historyCustomEndDay,
+          todayDay: deps.todayDay,
+          timeZone: deps.timeZone,
+        });
     });
 
     return {

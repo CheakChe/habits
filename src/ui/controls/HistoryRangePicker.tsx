@@ -13,20 +13,13 @@ import { CivilCalendar } from '../../utils/civil-calendar';
 import {
   DATE_RANGE_PRESETS,
   DateRangePresetId,
-  DateRangeResolver,
   ResolvedDateRange,
+  formatDateRangeLabel,
 } from '../../utils/date-range';
-import {
-  CalendarIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  CloseIcon,
-  GlobeIcon,
-  SearchIcon,
-} from '../Icons';
+import { CalendarIcon, CheckIcon, ChevronDownIcon, CloseIcon } from '../Icons';
 import { useBodyScrollLock } from '../scroll-lock';
+import { HistoryRangeCalendar } from './HistoryRangeCalendar';
+import { HistoryRangeTimezone } from './HistoryRangeTimezone';
 import { usePopoverDismiss } from './use-popover-dismiss';
 
 interface HistoryRangePickerProps {
@@ -40,21 +33,6 @@ interface HistoryRangePickerProps {
   onSelectCustomRange: (startDay: number, endDay: number) => void;
   onChangeTimeZone: (timeZone: string) => void;
 }
-
-const MONTH_SHORT_NAMES = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-] as const;
 
 export function HistoryRangePicker(props: HistoryRangePickerProps): JSX.Element {
   const [open, setOpen] = createSignal(false);
@@ -124,16 +102,6 @@ export function HistoryRangePicker(props: HistoryRangePickerProps): JSX.Element 
     setPopoverStyle({ top, left, width, maxHeight });
   };
 
-  const allTimeZones = createMemo(() => CivilCalendar.getAvailableTimeZones());
-  const deviceTimeZone = createMemo(() => CivilCalendar.getDeviceTimeZone());
-
-  const filteredTimeZones = createMemo(() => {
-    const q = tzQuery().trim().toLowerCase();
-    const list = allTimeZones();
-    if (!q) return list.slice(0, 80);
-    return list.filter((tz) => tz.toLowerCase().includes(q)).slice(0, 80);
-  });
-
   createEffect(() => {
     if (!open()) return;
     const anchorDay = Math.min(props.resolvedRange.endDay, props.todayDay);
@@ -177,8 +145,6 @@ export function HistoryRangePicker(props: HistoryRangePickerProps): JSX.Element 
     onReposition: () => updatePopoverLayout(),
     listenVisualViewport: true,
   });
-
-  const monthGrid = createMemo(() => CivilCalendar.getMonthDays(viewYear(), viewMonth()));
 
   const goPrevMonth = () => {
     if (viewMonth() === 1) {
@@ -245,15 +211,6 @@ export function HistoryRangePicker(props: HistoryRangePickerProps): JSX.Element 
   });
 
   const todayLocal = createMemo(() => CivilCalendar.toLocalDate(props.todayDay));
-  const selectableYears = createMemo(() => {
-    const maxYear = todayLocal().year;
-    const minYear = Math.min(viewYear(), maxYear - 7);
-    const years: number[] = [];
-    for (let y = minYear; y <= maxYear; y++) {
-      years.push(y);
-    }
-    return years;
-  });
 
   const focusEdge = (edge: 'start' | 'end') => {
     setDraftStartDay(null);
@@ -305,7 +262,6 @@ export function HistoryRangePicker(props: HistoryRangePickerProps): JSX.Element 
 
   const renderPickerBody = () => (
     <div class="grid grid-cols-1 sm:grid-cols-12">
-      {/* Presets list */}
       <div class="max-h-48 space-y-0.5 overflow-y-auto overscroll-contain border-b border-white/[0.08] p-2.5 sm:col-span-5 sm:max-h-[430px] sm:border-r sm:border-b-0">
         <p class="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-ink-dim uppercase">
           Presets
@@ -343,318 +299,64 @@ export function HistoryRangePicker(props: HistoryRangePickerProps): JSX.Element 
         </For>
       </div>
 
-      {/* Custom range calendar + Timezone */}
       <div class="space-y-4 p-4 sm:col-span-7">
-        <div class="grid grid-cols-2 gap-2">
-          <div class="space-y-1">
-            <span class="block text-[10px] font-medium tracking-wider text-ink-dim uppercase">
-              From
-            </span>
-            <button
-              type="button"
-              onClick={() => focusEdge('start')}
-              aria-pressed={editingEdge() === 'start'}
-              class={`flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg border bg-canvas px-2.5 text-left transition-colors ${
-                editingEdge() === 'start'
-                  ? 'border-accent text-ink ring-1 ring-accent/40'
-                  : 'border-white/[0.08] text-ink hover:border-white/25'
-              }`}
-            >
-              <CalendarIcon
-                class={`h-3.5 w-3.5 shrink-0 ${
-                  editingEdge() === 'start' ? 'text-accent-soft' : 'text-ink-subtle'
-                }`}
-              />
-              <span class="truncate font-mono text-xs tabular-nums">
-                {CivilCalendar.formatShortDateWithYear(activeVisualRange().startDay)}
-              </span>
-            </button>
-          </div>
-
-          <div class="space-y-1">
-            <span class="block text-[10px] font-medium tracking-wider text-ink-dim uppercase">
-              To
-            </span>
-            <button
-              type="button"
-              onClick={() => focusEdge('end')}
-              aria-pressed={editingEdge() === 'end'}
-              class={`flex h-9 w-full cursor-pointer items-center gap-2 rounded-lg border bg-canvas px-2.5 text-left transition-colors ${
-                editingEdge() === 'end'
-                  ? 'border-accent text-ink ring-1 ring-accent/40'
-                  : 'border-white/[0.08] text-ink hover:border-white/25'
-              }`}
-            >
-              <CalendarIcon
-                class={`h-3.5 w-3.5 shrink-0 ${
-                  editingEdge() === 'end' ? 'text-accent-soft' : 'text-ink-subtle'
-                }`}
-              />
-              <span class="truncate font-mono text-xs tabular-nums">
-                {CivilCalendar.formatShortDateWithYear(activeVisualRange().endDay)}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <div class="space-y-2.5">
-          <div class="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setYmPickerOpen((v) => !v)}
-              aria-expanded={ymPickerOpen()}
-              class="-ml-2 inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 font-display text-sm font-semibold text-ink transition-colors hover:bg-white/[0.06]"
-            >
-              <span>{CivilCalendar.formatMonthYear(viewYear(), viewMonth())}</span>
-              <ChevronDownIcon
-                class={`h-3.5 w-3.5 text-ink-subtle transition-transform duration-150 ${
-                  ymPickerOpen() ? 'rotate-180 text-accent-soft' : ''
-                }`}
-              />
-            </button>
-            <div class="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  if (ymPickerOpen()) {
-                    setViewYear((y) => y - 1);
-                  } else {
-                    goPrevMonth();
-                  }
-                }}
-                aria-label={ymPickerOpen() ? 'Previous year' : 'Previous month'}
-                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-ink-subtle transition-colors hover:bg-white/[0.08] hover:text-ink"
-              >
-                <ChevronLeftIcon class="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (ymPickerOpen()) {
-                    setViewYear((y) => Math.min(todayLocal().year, y + 1));
-                  } else {
-                    goNextMonth();
-                  }
-                }}
-                aria-label={ymPickerOpen() ? 'Next year' : 'Next month'}
-                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-ink-subtle transition-colors hover:bg-white/[0.08] hover:text-ink"
-              >
-                <ChevronRightIcon class="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-
-          <Show
-            when={!ymPickerOpen()}
-            fallback={
-              <div class="space-y-2.5 rounded-xl border border-white/[0.08] bg-canvas p-2.5">
-                <div class="flex items-center gap-1 overflow-x-auto pb-0.5">
-                  <For each={selectableYears()}>
-                    {(yr) => (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setViewYear(yr);
-                          if (yr === todayLocal().year && viewMonth() > todayLocal().month) {
-                            setViewMonth(todayLocal().month);
-                          }
-                        }}
-                        class={`shrink-0 cursor-pointer rounded-md px-2 py-1 font-mono text-xs tabular-nums transition-colors ${
-                          viewYear() === yr
-                            ? 'bg-accent font-semibold text-white'
-                            : 'text-ink-subtle hover:bg-white/[0.06] hover:text-ink'
-                        }`}
-                      >
-                        {yr}
-                      </button>
-                    )}
-                  </For>
-                </div>
-
-                <div class="grid grid-cols-4 gap-1.5">
-                  <For each={MONTH_SHORT_NAMES}>
-                    {(mLabel, idx) => {
-                      const monthNum = () => idx() + 1;
-                      const isFutureMonth = () =>
-                        viewYear() > todayLocal().year ||
-                        (viewYear() === todayLocal().year && monthNum() > todayLocal().month);
-                      const isActiveMonth = () => viewMonth() === monthNum();
-                      return (
-                        <button
-                          type="button"
-                          disabled={isFutureMonth()}
-                          onClick={() => {
-                            setViewMonth(monthNum());
-                            setYmPickerOpen(false);
-                          }}
-                          class={`h-8 cursor-pointer rounded-lg text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-25 ${
-                            isActiveMonth()
-                              ? 'border border-accent/40 bg-accent/20 text-accent-soft'
-                              : 'text-ink-secondary hover:bg-white/[0.06] hover:text-ink'
-                          }`}
-                        >
-                          {mLabel}
-                        </button>
-                      );
-                    }}
-                  </For>
-                </div>
-              </div>
+        <HistoryRangeCalendar
+          todayDay={props.todayDay}
+          todayLocalYear={todayLocal().year}
+          todayLocalMonth={todayLocal().month}
+          viewYear={viewYear()}
+          viewMonth={viewMonth()}
+          editingEdge={editingEdge()}
+          draftStartDay={draftStartDay()}
+          ymPickerOpen={ymPickerOpen()}
+          activeVisualRange={activeVisualRange()}
+          onFocusEdge={focusEdge}
+          onToggleYmPicker={() => setYmPickerOpen((v) => !v)}
+          onPrevNav={() => {
+            if (ymPickerOpen()) {
+              setViewYear((y) => y - 1);
+            } else {
+              goPrevMonth();
             }
-          >
-            <div class="grid grid-cols-7 gap-1 text-center">
-              <For each={[0, 1, 2, 3, 4, 5, 6]}>
-                {(bit) => (
-                  <div class="py-0.5 text-[10px] font-medium text-ink-dim">
-                    {CivilCalendar.weekdayShortLabel(bit).slice(0, 2)}
-                  </div>
-                )}
-              </For>
+          }}
+          onNextNav={() => {
+            if (ymPickerOpen()) {
+              setViewYear((y) => Math.min(todayLocal().year, y + 1));
+            } else {
+              goNextMonth();
+            }
+          }}
+          onSelectYear={(yr) => {
+            setViewYear(yr);
+            if (yr === todayLocal().year && viewMonth() > todayLocal().month) {
+              setViewMonth(todayLocal().month);
+            }
+          }}
+          onSelectMonth={(month) => {
+            setViewMonth(month);
+            setYmPickerOpen(false);
+          }}
+          onDayClick={handleDayClick}
+          onDayHover={(dayIndex) => {
+            if (draftStartDay() !== null || editingEdge() !== null) {
+              setHoverDay(dayIndex);
+            }
+          }}
+        />
 
-              <For each={Array.from({ length: monthGrid().leadingEmpty })}>{() => <div />}</For>
-
-              <For each={monthGrid().days}>
-                {(dayIndex) => {
-                  const local = CivilCalendar.toLocalDate(dayIndex);
-                  const isFuture = () => dayIndex > props.todayDay;
-                  const isEdge = () =>
-                    dayIndex === activeVisualRange().startDay ||
-                    dayIndex === activeVisualRange().endDay;
-                  const isInRange = () =>
-                    dayIndex > activeVisualRange().startDay &&
-                    dayIndex < activeVisualRange().endDay;
-                  const isToday = () => dayIndex === props.todayDay;
-
-                  return (
-                    <button
-                      type="button"
-                      disabled={isFuture()}
-                      onClick={() => handleDayClick(dayIndex)}
-                      onMouseEnter={() => {
-                        if ((draftStartDay() !== null || editingEdge() !== null) && !isFuture()) {
-                          setHoverDay(dayIndex);
-                        }
-                      }}
-                      class={`flex h-8 cursor-pointer items-center justify-center rounded-lg font-mono text-xs tabular-nums transition-colors disabled:cursor-default disabled:opacity-25 ${
-                        isEdge()
-                          ? 'bg-accent font-semibold text-white'
-                          : isInRange()
-                            ? 'bg-accent/20 text-accent-tint'
-                            : isToday()
-                              ? 'text-accent-soft ring-1 ring-accent-soft/60 hover:bg-accent/15'
-                              : 'text-ink-secondary hover:bg-white/[0.08] hover:text-ink'
-                      }`}
-                    >
-                      {local.day}
-                    </button>
-                  );
-                }}
-              </For>
-            </div>
-          </Show>
-
-          <p class="font-mono text-[11px] text-ink-subtle tabular-nums">
-            {editingEdge() === 'start'
-              ? 'Picking start date (From) — click any day'
-              : editingEdge() === 'end'
-                ? 'Picking end date (To) — click any day'
-                : draftStartDay() !== null
-                  ? `Start: ${CivilCalendar.formatShortDateWithYear(draftStartDay()!)} — pick end date`
-                  : `Range: ${DateRangeResolver.formatRangeLabel(
-                      activeVisualRange().startDay,
-                      activeVisualRange().endDay
-                    )}`}
-          </p>
-        </div>
-
-        {/* Offline IANA Timezone selector */}
-        <div class="space-y-2 border-t border-white/[0.08] pt-3">
-          <div class="flex items-center justify-between gap-2">
-            <span class="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
-              <GlobeIcon class="h-3.5 w-3.5 text-accent-soft" />
-              <span>Timezone</span>
-            </span>
-            <span class="font-mono text-[11px] text-ink-subtle tabular-nums">
-              {CivilCalendar.formatClockInTimeZone(clockNow(), props.timeZone)}
-            </span>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => props.onChangeTimeZone('UTC')}
-              class={`h-8 cursor-pointer rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-                props.timeZone === 'UTC'
-                  ? 'border-accent/50 bg-accent/15 text-ink'
-                  : 'border-white/[0.08] bg-canvas text-ink-subtle hover:text-ink'
-              }`}
-            >
-              UTC
-            </button>
-            <button
-              type="button"
-              onClick={() => props.onChangeTimeZone('local')}
-              class={`h-8 cursor-pointer rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-                props.timeZone === 'local'
-                  ? 'border-accent/50 bg-accent/15 text-ink'
-                  : 'border-white/[0.08] bg-canvas text-ink-subtle hover:text-ink'
-              }`}
-            >
-              Local ({deviceTimeZone().split('/').pop()?.replace(/_/g, ' ')})
-            </button>
-            <button
-              type="button"
-              onClick={() => setTzExpanded((v) => !v)}
-              class={`ml-auto h-8 cursor-pointer rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-                tzExpanded() || (props.timeZone !== 'UTC' && props.timeZone !== 'local')
-                  ? 'border-white/20 bg-surface-elevated text-ink'
-                  : 'border-white/[0.08] bg-canvas text-ink-subtle hover:text-ink'
-              }`}
-            >
-              {props.timeZone !== 'UTC' && props.timeZone !== 'local'
-                ? props.timeZone
-                : 'All Zones'}
-            </button>
-          </div>
-
-          <Show when={tzExpanded()}>
-            <div class="space-y-1.5 pt-1">
-              <div class="relative">
-                <SearchIcon class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-dim" />
-                <input
-                  type="text"
-                  value={tzQuery()}
-                  onInput={(e) => setTzQuery(e.currentTarget.value)}
-                  placeholder="Search IANA timezone (e.g. Europe/Kyiv)..."
-                  class="h-8 w-full rounded-lg border border-white/[0.08] bg-canvas pr-2.5 pl-8 text-xs text-ink placeholder:text-ink-faint focus:border-accent focus:outline-none"
-                />
-              </div>
-              <div class="max-h-32 space-y-0.5 overflow-y-auto overscroll-contain rounded-lg border border-white/[0.08] bg-canvas p-1">
-                <For each={filteredTimeZones()}>
-                  {(tz) => (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        props.onChangeTimeZone(tz);
-                        setTzExpanded(false);
-                      }}
-                      class={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left font-mono text-xs ${
-                        props.timeZone === tz
-                          ? 'bg-accent/20 text-ink'
-                          : 'text-ink-muted hover:bg-white/[0.06] hover:text-ink'
-                      }`}
-                    >
-                      <span class="truncate">{tz}</span>
-                      <Show when={props.timeZone === tz}>
-                        <CheckIcon class="h-3 w-3 shrink-0 text-accent-soft" />
-                      </Show>
-                    </button>
-                  )}
-                </For>
-              </div>
-            </div>
-          </Show>
-        </div>
+        <HistoryRangeTimezone
+          timeZone={props.timeZone}
+          clockNow={clockNow()}
+          expanded={tzExpanded()}
+          query={tzQuery()}
+          onToggleExpanded={() => setTzExpanded((v) => !v)}
+          onChangeQuery={setTzQuery}
+          onChangeTimeZone={(tz) => props.onChangeTimeZone(tz)}
+          onSelectFromList={(tz) => {
+            props.onChangeTimeZone(tz);
+            setTzExpanded(false);
+          }}
+        />
       </div>
     </div>
   );
@@ -676,7 +378,7 @@ export function HistoryRangePicker(props: HistoryRangePickerProps): JSX.Element 
           ·
         </span>
         <span class="hidden font-mono text-ink-muted tabular-nums sm:inline">
-          {DateRangeResolver.formatRangeLabel(
+          {formatDateRangeLabel(
             props.resolvedRange.startDay,
             Math.min(props.resolvedRange.endDay, props.todayDay)
           )}

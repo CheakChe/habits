@@ -648,7 +648,6 @@ describe('DriveRevisionsModal & RemindersModal', () => {
         onUpdateSlot={async () => {}}
         onDeleteSlot={onDeleteSlot}
         onToggleCalendar={onToggleCalendar}
-        onChangeTaskSlot={() => {}}
         onChangeHorizon={onChangeHorizon}
         onPrepareCalendarSync={async () => {}}
         onConfirmCalendarSync={onConfirmCalendarSync}
@@ -862,7 +861,6 @@ describe('DriveRevisionsModal & RemindersModal', () => {
         onUpdateSlot={onUpdateSlot}
         onDeleteSlot={onDeleteSlot}
         onToggleCalendar={() => {}}
-        onChangeTaskSlot={() => {}}
         onChangeHorizon={() => {}}
         onPrepareCalendarSync={() => Promise.resolve()}
         onConfirmCalendarSync={() => Promise.resolve()}
@@ -948,7 +946,6 @@ describe('DriveRevisionsModal & RemindersModal', () => {
         onUpdateSlot={() => Promise.resolve()}
         onDeleteSlot={() => Promise.resolve()}
         onToggleCalendar={() => {}}
-        onChangeTaskSlot={() => {}}
         onChangeHorizon={() => {}}
         onPrepareCalendarSync={() => Promise.resolve()}
         onConfirmCalendarSync={() => Promise.resolve()}
@@ -961,10 +958,98 @@ describe('DriveRevisionsModal & RemindersModal', () => {
 
     expect(screen.getByText("Today's reminders")).toBeInTheDocument();
     expect(screen.getAllByText('2 slots').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('10:00 · 13:00')).toBeInTheDocument();
+    expect(screen.getByText('10:00')).toBeInTheDocument();
+    expect(screen.getByText('Morning')).toBeInTheDocument();
+    expect(screen.getByText('1h · 1t')).toBeInTheDocument();
+    expect(screen.getByText('13:00')).toBeInTheDocument();
+    expect(screen.getByText('Noon')).toBeInTheDocument();
+    expect(screen.getByText('1 task')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /reminder slots/i }));
-    expect(screen.getByText('1h · 1t')).toBeInTheDocument();
-    expect(screen.getByText('1 task')).toBeInTheDocument();
+    expect(screen.getAllByText('1h · 1t').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('1 task').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('RemindersModal collapses Today reminders beyond 3 slots with expandable toggle', () => {
+    const manySlots: ReminderSlot[] = [
+      { id: 's1', label: 'Wake', time: '07:00', deletedAt: null, createdAt: 1, updatedAt: 1 },
+      { id: 's2', label: 'Midday', time: '12:00', deletedAt: null, createdAt: 2, updatedAt: 2 },
+      { id: 's3', label: 'Afternoon', time: '15:30', deletedAt: null, createdAt: 3, updatedAt: 3 },
+      { id: 's4', label: '', time: '18:00', deletedAt: null, createdAt: 4, updatedAt: 4 },
+      { id: 's5', label: 'Night', time: '21:30', deletedAt: null, createdAt: 5, updatedAt: 5 },
+    ];
+    const slotIds = manySlots.map((s) => s.id);
+    const habitWithManySlots = { ...BASE_HABIT, reminderSlotIds: slotIds };
+
+    render(() => (
+      <RemindersModal
+        open={true}
+        mode="google"
+        hasGoogleToken={false}
+        googleEmail="alex@example.com"
+        snapshot={{
+          habits: [habitWithManySlots],
+          checkins: [],
+          notes: [],
+          tasks: [],
+          reminderSlots: manySlots,
+        }}
+        todayDay={TODAY}
+        reminderSlots={manySlots}
+        prefs={DEFAULT_REMINDER_PREFERENCES}
+        badgePermission="granted"
+        pendingToday={{
+          unfinishedHabitsCount: 1,
+          openTasksCount: 0,
+          totalPendingCount: 1,
+          unfinishedHabits: [habitWithManySlots],
+          dueTodayTasks: [],
+          overdueTasks: [],
+        }}
+        trackerTimeZone="Europe/Kyiv"
+        calendarSyncNeeded={false}
+        busy={false}
+        error={null}
+        pendingPlan={null}
+        confirmDeleteOpen={false}
+        onClose={() => {}}
+        onToggleBadge={() => {}}
+        onRequestBadgePermission={() => Promise.resolve()}
+        onCreateSlot={() => Promise.resolve(manySlots[0])}
+        onUpdateSlot={() => Promise.resolve()}
+        onDeleteSlot={() => Promise.resolve()}
+        onToggleCalendar={() => {}}
+        onChangeHorizon={() => {}}
+        onPrepareCalendarSync={() => Promise.resolve()}
+        onConfirmCalendarSync={() => Promise.resolve()}
+        onCancelCalendarSync={() => {}}
+        onRequestDeleteCalendar={() => {}}
+        onConfirmDeleteCalendar={() => Promise.resolve()}
+        onCancelDeleteCalendar={() => {}}
+      />
+    ));
+
+    expect(screen.getAllByText('5 slots').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('07:00')).toBeInTheDocument();
+    expect(screen.getByText('12:00')).toBeInTheDocument();
+    expect(screen.getByText('15:30')).toBeInTheDocument();
+    expect(screen.queryByText('18:00')).not.toBeInTheDocument();
+    expect(screen.queryByText('21:30')).not.toBeInTheDocument();
+
+    const expandBtn = screen.getByRole('button', { name: /show all 5 slots \(\+2 more\)/i });
+    expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(expandBtn);
+    expect(screen.getByText('18:00')).toBeInTheDocument();
+    expect(screen.getByText('No label')).toBeInTheDocument();
+    expect(screen.getByText('21:30')).toBeInTheDocument();
+    expect(screen.getByText('Night')).toBeInTheDocument();
+
+    const collapseBtn = screen.getByRole('button', { name: /show fewer/i });
+    expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.click(collapseBtn);
+    expect(screen.queryByText('18:00')).not.toBeInTheDocument();
+    expect(screen.queryByText('21:30')).not.toBeInTheDocument();
   });
 });

@@ -3,13 +3,28 @@ import { createSignal } from 'solid-js';
 import { describe, expect, it, vi } from 'vitest';
 import { DomainSnapshot, HistorySubTab } from '../../src/types/domain';
 import { HistoryAdvancedPanel } from '../../src/ui/history/HistoryAdvancedPanel';
-import { HistoryView } from '../../src/ui/HistoryView';
+import { TestHistoryView } from './view-test-helpers';
 import {
-  AdvancedAnalytics,
   AdvancedHeatmapMode,
   AdvancedNotesFilter,
+  computeAdvancedAnalytics,
 } from '../../src/utils/advanced-analytics';
 import { CivilCalendar } from '../../src/utils/civil-calendar';
+
+const { computeAdvancedSpy } = vi.hoisted(() => ({
+  computeAdvancedSpy: vi.fn(),
+}));
+
+vi.mock('../../src/utils/advanced-analytics', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/utils/advanced-analytics')>();
+  return {
+    ...actual,
+    computeAdvancedAnalytics: (...args: Parameters<typeof actual.computeAdvancedAnalytics>) => {
+      computeAdvancedSpy(...args);
+      return actual.computeAdvancedAnalytics(...args);
+    },
+  };
+});
 
 const TODAY = CivilCalendar.fromLocalDate(2026, 11, 25);
 
@@ -58,7 +73,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
     const onSaveNote = vi.fn().mockResolvedValue(undefined);
 
     render(() => (
-      <HistoryView
+      <TestHistoryView
         snapshot={SAMPLE_SNAPSHOT}
         todayDay={TODAY}
         timeZone="UTC"
@@ -110,7 +125,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
     const onChangeNotesFilter = vi.fn();
     const onSelectHabitFilter = vi.fn();
 
-    const report = AdvancedAnalytics.compute({
+    const report = computeAdvancedAnalytics({
       snapshot: SAMPLE_SNAPSHOT,
       targetHabits: SAMPLE_SNAPSHOT.habits,
       startDay: TODAY - 10,
@@ -250,7 +265,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
     };
 
     const { unmount } = render(() => (
-      <HistoryView
+      <TestHistoryView
         snapshot={richSnapshot}
         todayDay={TODAY}
         timeZone="UTC"
@@ -288,7 +303,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
 
     // Render empty database fallback
     render(() => (
-      <HistoryView
+      <TestHistoryView
         snapshot={{ habits: [], checkins: [], notes: [], tasks: [] }}
         todayDay={TODAY}
         timeZone="UTC"
@@ -417,7 +432,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
       ],
     };
 
-    const report = AdvancedAnalytics.compute({
+    const report = computeAdvancedAnalytics({
       snapshot: richSnapshot,
       targetHabits: richSnapshot.habits,
       startDay: TODAY - 20,
@@ -499,7 +514,7 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
     };
 
     render(() => (
-      <HistoryView
+      <TestHistoryView
         snapshot={snapshot}
         todayDay={TODAY}
         timeZone="UTC"
@@ -537,66 +552,63 @@ describe('HistoryView & HistoryAdvancedPanel', () => {
     expect(onSaveNote).toHaveBeenCalledWith('h-1', TODAY, 'Quick note');
   });
 
-  it('memoizes AdvancedAnalytics.compute via createMemo when switching subtabs and updating UI filters', () => {
-    const computeSpy = vi.spyOn(AdvancedAnalytics, 'compute');
-    try {
-      const [subTab, setSubTab] = createSignal<HistorySubTab>('calendar');
-      const [habitFilter, setHabitFilter] = createSignal<'all' | string[]>('all');
-      const [heatmapMode, setHeatmapMode] = createSignal<AdvancedHeatmapMode>('combined');
-      const [notesFilter, setNotesFilter] = createSignal<AdvancedNotesFilter>('all');
+  it('memoizes computeAdvancedAnalytics via createMemo when switching subtabs and updating UI filters', async () => {
+    computeAdvancedSpy.mockClear();
+    const [subTab, setSubTab] = createSignal<HistorySubTab>('calendar');
+    const [habitFilter, setHabitFilter] = createSignal<'all' | string[]>('all');
+    const [heatmapMode, setHeatmapMode] = createSignal<AdvancedHeatmapMode>('combined');
+    const [notesFilter, setNotesFilter] = createSignal<AdvancedNotesFilter>('all');
 
-      render(() => (
-        <HistoryView
-          snapshot={SAMPLE_SNAPSHOT}
-          todayDay={TODAY}
-          timeZone="UTC"
-          subTab={subTab()}
-          onSelectSubTab={setSubTab}
-          habitFilter={habitFilter()}
-          onChangeHabitFilter={setHabitFilter}
-          rangePreset="last_30"
-          customStartDay={TODAY - 29}
-          customEndDay={TODAY}
-          onSelectRangePreset={() => {}}
-          onSelectCustomRange={() => {}}
-          onChangeTimeZone={() => {}}
-          advancedHeatmapMode={heatmapMode()}
-          onChangeAdvancedHeatmapMode={setHeatmapMode}
-          advancedNotesFilter={notesFilter()}
-          onChangeAdvancedNotesFilter={setNotesFilter}
-          onToggleCheckin={async () => {}}
-          onSetCheckinValue={async () => {}}
-          onIncrementCheckinValue={async () => {}}
-          onSaveNote={async () => {}}
-        />
-      ));
+    render(() => (
+      <TestHistoryView
+        snapshot={SAMPLE_SNAPSHOT}
+        todayDay={TODAY}
+        timeZone="UTC"
+        subTab={subTab()}
+        onSelectSubTab={setSubTab}
+        habitFilter={habitFilter()}
+        onChangeHabitFilter={setHabitFilter}
+        rangePreset="last_30"
+        customStartDay={TODAY - 29}
+        customEndDay={TODAY}
+        onSelectRangePreset={() => {}}
+        onSelectCustomRange={() => {}}
+        onChangeTimeZone={() => {}}
+        advancedHeatmapMode={heatmapMode()}
+        onChangeAdvancedHeatmapMode={setHeatmapMode}
+        advancedNotesFilter={notesFilter()}
+        onChangeAdvancedNotesFilter={setNotesFilter}
+        onToggleCheckin={async () => {}}
+        onSetCheckinValue={async () => {}}
+        onIncrementCheckinValue={async () => {}}
+        onSaveNote={async () => {}}
+      />
+    ));
 
-      // Not computed while viewing calendar
-      expect(computeSpy).toHaveBeenCalledTimes(0);
+    // Not computed while viewing calendar
+    expect(computeAdvancedSpy).toHaveBeenCalledTimes(0);
 
-      // Computed once when entering advanced tab
-      setSubTab('advanced');
-      expect(computeSpy).toHaveBeenCalledTimes(1);
-      expect(screen.getByText(/habit resilience & behavior/i)).toBeInTheDocument();
+    // Computed once when entering advanced tab
+    setSubTab('advanced');
+    expect(await screen.findByText(/habit resilience & behavior/i)).toBeInTheDocument();
+    expect(computeAdvancedSpy).toHaveBeenCalledTimes(1);
 
-      // Panel-level view filters do not trigger recomputation
-      setHeatmapMode('tasks');
-      setNotesFilter('missed');
-      expect(computeSpy).toHaveBeenCalledTimes(1);
+    // Panel-level view filters do not trigger recomputation
+    setHeatmapMode('tasks');
+    setNotesFilter('missed');
+    expect(computeAdvancedSpy).toHaveBeenCalledTimes(1);
 
-      // Changing habit filter recomputes
-      setHabitFilter(['h-1']);
-      expect(computeSpy).toHaveBeenCalledTimes(2);
+    // Changing habit filter recomputes
+    setHabitFilter(['h-1']);
+    expect(computeAdvancedSpy).toHaveBeenCalledTimes(2);
 
-      // Leaving advanced tab and returning without data changes does not recompute
-      setSubTab('charts');
-      expect(computeSpy).toHaveBeenCalledTimes(2);
-      setSubTab('calendar');
-      expect(computeSpy).toHaveBeenCalledTimes(2);
-      setSubTab('advanced');
-      expect(computeSpy).toHaveBeenCalledTimes(2);
-    } finally {
-      computeSpy.mockRestore();
-    }
+    // Leaving advanced tab and returning without data changes does not recompute
+    setSubTab('charts');
+    expect(computeAdvancedSpy).toHaveBeenCalledTimes(2);
+    setSubTab('calendar');
+    expect(computeAdvancedSpy).toHaveBeenCalledTimes(2);
+    setSubTab('advanced');
+    expect(await screen.findByText(/habit resilience & behavior/i)).toBeInTheDocument();
+    expect(computeAdvancedSpy).toHaveBeenCalledTimes(2);
   });
 });

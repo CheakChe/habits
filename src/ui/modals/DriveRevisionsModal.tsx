@@ -4,7 +4,7 @@ import {
   DriveRevisionMeta,
   MAX_REVISIONS_TO_KEEP,
 } from '../../types/sync';
-import { Helpers } from '../../utils/helpers';
+import { formatByteSize } from '../../utils/helpers';
 import { HistoryClockIcon, RestoreIcon } from '../Icons';
 import { ModalHeader, ModalShell } from './ModalShell';
 
@@ -121,11 +121,11 @@ export function DriveRevisionsModal(props: DriveRevisionsModalProps): JSX.Elemen
                               rev.size !== undefined &&
                               Number.isFinite(rev.size) &&
                               rev.size >= 1024
-                                ? `Rev #${rev.id} · ${Helpers.formatByteSize(rev.size)} (${Math.round(rev.size)} B)`
-                                : `Rev #${rev.id} · ${Helpers.formatByteSize(rev.size)}`
+                                ? `Rev #${rev.id} · ${formatByteSize(rev.size)} (${Math.round(rev.size)} B)`
+                                : `Rev #${rev.id} · ${formatByteSize(rev.size)}`
                             }
                           >
-                            Rev #{rev.id} · {Helpers.formatByteSize(rev.size)}
+                            Rev #{rev.id} · {formatByteSize(rev.size)}
                           </p>
                         </div>
 
@@ -165,7 +165,7 @@ export function DriveRevisionsModal(props: DriveRevisionsModalProps): JSX.Elemen
                         : undefined
                     }
                   >
-                    {Helpers.formatByteSize(inspected().summary.byteSize)}
+                    {formatByteSize(inspected().summary.byteSize)}
                   </span>
                 </div>
 

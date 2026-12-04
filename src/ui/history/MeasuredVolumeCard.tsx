@@ -1,7 +1,7 @@
 import { For, JSX, Show, createMemo, createSignal } from 'solid-js';
 import { Habit, HabitCheckin } from '../../types/domain';
-import { ChartsAnalytics } from '../../utils/charts-analytics';
-import { HabitSchedule } from '../../utils/habit-schedule';
+import { computeHabitVolumeBuckets, summarizeHabitVolume } from '../../utils/charts-analytics';
+import { formatHabitNumericValue, hasHabitDailyTarget } from '../../utils/habit-schedule';
 import { Select, SelectOption } from '../controls/Select';
 import { HabitBadge } from '../HabitBadge';
 
@@ -16,9 +16,7 @@ export function MeasuredVolumeCard(props: MeasuredVolumeCardProps): JSX.Element 
   const [selectedVolumeHabitId, setSelectedVolumeHabitId] = createSignal<string | null>(null);
   const [hoveredVolumeKey, setHoveredVolumeKey] = createSignal<string | null>(null);
 
-  const measuredHabits = createMemo(() =>
-    props.targetHabits.filter((h) => HabitSchedule.hasAnyDailyTarget(h))
-  );
+  const measuredHabits = createMemo(() => props.targetHabits.filter((h) => hasHabitDailyTarget(h)));
 
   const activeVolumeHabit = createMemo(() => {
     const list = measuredHabits();
@@ -29,14 +27,14 @@ export function MeasuredVolumeCard(props: MeasuredVolumeCardProps): JSX.Element 
   const volumeData = createMemo(() => {
     const habit = activeVolumeHabit();
     if (!habit) return null;
-    const buckets = ChartsAnalytics.habitVolumeBuckets(
+    const buckets = computeHabitVolumeBuckets(
       habit,
       props.checkins,
       props.effectiveRangeStart,
       props.effectiveRangeEnd,
       14
     );
-    const summary = ChartsAnalytics.summarizeHabitVolume(
+    const summary = summarizeHabitVolume(
       habit,
       props.checkins,
       props.effectiveRangeStart,
@@ -62,12 +60,10 @@ export function MeasuredVolumeCard(props: MeasuredVolumeCardProps): JSX.Element 
           const s = vol().summary.targetStart;
           const e = vol().summary.targetEnd;
           if (s !== null && e !== null && s !== e) {
-            return `Target ${HabitSchedule.formatNumericValue(s)} → ${HabitSchedule.formatNumericValue(e)}${unitSuffix()}/day`;
+            return `Target ${formatHabitNumericValue(s)} → ${formatHabitNumericValue(e)}${unitSuffix()}/day`;
           }
           const t = e ?? s;
-          return t !== null
-            ? `Target ${HabitSchedule.formatNumericValue(t)}${unitSuffix()}/day`
-            : null;
+          return t !== null ? `Target ${formatHabitNumericValue(t)}${unitSuffix()}/day` : null;
         };
         return (
           <section class="space-y-4 rounded-2xl border border-white/[0.08] bg-surface p-4 sm:p-6">
@@ -79,9 +75,9 @@ export function MeasuredVolumeCard(props: MeasuredVolumeCardProps): JSX.Element 
                     when={hoveredVolumeBucket()}
                     fallback={
                       <span>
-                        {HabitSchedule.formatNumericValue(vol().summary.totalVolume)}
+                        {formatHabitNumericValue(vol().summary.totalVolume)}
                         {unitSuffix()} total ·{' '}
-                        {HabitSchedule.formatNumericValue(vol().summary.averagePerActiveDay)}
+                        {formatHabitNumericValue(vol().summary.averagePerActiveDay)}
                         {unitSuffix()}/active day
                         {targetRangeLabel() ? ` · ${targetRangeLabel()}` : ''}
                       </span>
@@ -89,10 +85,10 @@ export function MeasuredVolumeCard(props: MeasuredVolumeCardProps): JSX.Element 
                   >
                     {(b) => (
                       <span class="text-ink">
-                        {b().label} · {HabitSchedule.formatNumericValue(b().actualTotal)}
+                        {b().label} · {formatHabitNumericValue(b().actualTotal)}
                         {unitSuffix()} logged
                         {b().targetTotal > 0
-                          ? ` / ${HabitSchedule.formatNumericValue(b().targetTotal)}${unitSuffix()} target`
+                          ? ` / ${formatHabitNumericValue(b().targetTotal)}${unitSuffix()} target`
                           : ''}
                       </span>
                     )}
@@ -149,9 +145,7 @@ export function MeasuredVolumeCard(props: MeasuredVolumeCardProps): JSX.Element 
                       onMouseLeave={() => setHoveredVolumeKey(null)}
                     >
                       <span class="h-4 max-w-full shrink-0 truncate font-mono text-[11px] leading-4 text-ink-subtle tabular-nums">
-                        {bucket.actualTotal > 0
-                          ? HabitSchedule.formatNumericValue(bucket.actualTotal)
-                          : ''}
+                        {bucket.actualTotal > 0 ? formatHabitNumericValue(bucket.actualTotal) : ''}
                       </span>
                       <div class="relative flex w-full flex-1 items-end">
                         <Show
@@ -170,9 +164,9 @@ export function MeasuredVolumeCard(props: MeasuredVolumeCardProps): JSX.Element 
                                     ? 1
                                     : 0.55,
                             }}
-                            title={`${bucket.label}: ${HabitSchedule.formatNumericValue(bucket.actualTotal)}${unitSuffix()}${
+                            title={`${bucket.label}: ${formatHabitNumericValue(bucket.actualTotal)}${unitSuffix()}${
                               bucket.targetTotal > 0
-                                ? ` / ${HabitSchedule.formatNumericValue(bucket.targetTotal)}${unitSuffix()} target`
+                                ? ` / ${formatHabitNumericValue(bucket.targetTotal)}${unitSuffix()} target`
                                 : ''
                             }`}
                           />
@@ -199,12 +193,12 @@ export function MeasuredVolumeCard(props: MeasuredVolumeCardProps): JSX.Element 
               <span class="font-mono tabular-nums">
                 {vol().summary.activeDaysLogged}{' '}
                 {vol().summary.activeDaysLogged === 1 ? 'day' : 'days'} logged ·{' '}
-                {HabitSchedule.formatNumericValue(vol().summary.averagePerScheduledDay)}
+                {formatHabitNumericValue(vol().summary.averagePerScheduledDay)}
                 {unitSuffix()}/scheduled day
                 <Show when={vol().summary.volumeAchievementRate !== null}>
                   {' '}
                   · {Math.round(vol().summary.volumeAchievementRate! * 100)}% of{' '}
-                  {HabitSchedule.formatNumericValue(vol().summary.totalTargetVolume)}
+                  {formatHabitNumericValue(vol().summary.totalTargetVolume)}
                   {unitSuffix()} target
                 </Show>
               </span>

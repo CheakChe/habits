@@ -1,6 +1,6 @@
 import { For, JSX, Show, createMemo, createSignal } from 'solid-js';
 import { Habit, HabitCheckin, Task } from '../../types/domain';
-import { ChartsAnalytics } from '../../utils/charts-analytics';
+import { computeWeekdayHabitStats, computeWeekdayTaskStats } from '../../utils/charts-analytics';
 
 interface WeekdayRhythmCardProps {
   targetHabits: Habit[];
@@ -23,7 +23,7 @@ export function WeekdayRhythmCard(props: WeekdayRhythmCardProps): JSX.Element {
   const [hoveredWeekday, setHoveredWeekday] = createSignal<number | null>(null);
 
   const weekdayHabits = createMemo(() =>
-    ChartsAnalytics.weekdayHabitStats(
+    computeWeekdayHabitStats(
       props.targetHabits,
       props.checkins,
       props.effectiveRangeStart,
@@ -32,7 +32,7 @@ export function WeekdayRhythmCard(props: WeekdayRhythmCardProps): JSX.Element {
   );
 
   const weekdayTasks = createMemo(() =>
-    ChartsAnalytics.weekdayTaskStats(
+    computeWeekdayTaskStats(
       props.tasks,
       props.effectiveRangeStart,
       props.effectiveRangeEnd,

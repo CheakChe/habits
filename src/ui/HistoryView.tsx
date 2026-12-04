@@ -2,34 +2,37 @@ import {
   JSX,
   Match,
   Show,
+  Suspense,
   Switch,
   createEffect,
   createMemo,
   createSignal,
+  lazy,
   untrack,
 } from 'solid-js';
-import { DomainSnapshot, HistorySubTab } from '../types/domain';
-import {
+import type { DomainSnapshot, HistorySubTab } from '../types/domain';
+import type {
   AdvancedAnalyticsReport,
   AdvancedHeatmapMode,
   AdvancedNotesFilter,
 } from '../utils/advanced-analytics';
 import { CivilCalendar } from '../utils/civil-calendar';
-import { DateRangePresetId, DateRangeResolver } from '../utils/date-range';
+import { DateRangePresetId, resolveDateRange } from '../utils/date-range';
 import { MultiSelect } from './controls/MultiSelect';
-import { SelectOption } from './controls/Select';
-import { HistoryRangePicker } from './controls/HistoryRangePicker';
-import {
-  HistoryChartsReport,
-  HistorySummaryReport,
-  createAdvancedReportSelector,
-  createHistoryChartsSelector,
-  createHistorySummarySelector,
-} from '../store/history-selectors';
-import { HistoryAdvancedPanel } from './history/HistoryAdvancedPanel';
+import type { SelectOption } from './controls/Select';
+import type { HistoryChartsReport, HistorySummaryReport } from '../types/views';
 import { HistoryCalendarPanel } from './history/HistoryCalendarPanel';
-import { HistoryChartsPanel } from './history/HistoryChartsPanel';
 import { CalendarIcon, HistoryTabIcon, LayersIcon } from './Icons';
+
+const HistoryRangePicker = lazy(() =>
+  import('./controls/HistoryRangePicker').then((m) => ({ default: m.HistoryRangePicker }))
+);
+const HistoryChartsPanel = lazy(() =>
+  import('./history/HistoryChartsPanel').then((m) => ({ default: m.HistoryChartsPanel }))
+);
+const HistoryAdvancedPanel = lazy(() =>
+  import('./history/HistoryAdvancedPanel').then((m) => ({ default: m.HistoryAdvancedPanel }))
+);
 
 interface HistoryViewProps {
   snapshot: DomainSnapshot;
@@ -49,9 +52,9 @@ interface HistoryViewProps {
   onChangeAdvancedHeatmapMode: (mode: AdvancedHeatmapMode) => void;
   advancedNotesFilter: AdvancedNotesFilter;
   onChangeAdvancedNotesFilter: (filter: AdvancedNotesFilter) => void;
-  analyticsSummary?: HistorySummaryReport | null;
-  chartsReport?: HistoryChartsReport | null;
-  advancedReport?: AdvancedAnalyticsReport | null;
+  analyticsSummary: HistorySummaryReport | null;
+  chartsReport: HistoryChartsReport | null;
+  advancedReport: AdvancedAnalyticsReport | null;
   onToggleCheckin: (habitId: string, dayIndex: number, nextDone: boolean) => Promise<void>;
   onSetCheckinValue: (habitId: string, dayIndex: number, value: number) => Promise<void>;
   onIncrementCheckinValue: (habitId: string, dayIndex: number, delta: number) => Promise<void>;
@@ -60,7 +63,7 @@ interface HistoryViewProps {
 
 export function HistoryView(props: HistoryViewProps): JSX.Element {
   const initialDay = untrack(() => {
-    const initialRange = DateRangeResolver.resolve(props.rangePreset, props.todayDay, {
+    const initialRange = resolveDateRange(props.rangePreset, props.todayDay, {
       customStartDay: props.customStartDay,
       customEndDay: props.customEndDay,
       snapshot: props.snapshot,
@@ -80,7 +83,7 @@ export function HistoryView(props: HistoryViewProps): JSX.Element {
   });
 
   const resolvedRange = createMemo(() =>
-    DateRangeResolver.resolve(props.rangePreset, props.todayDay, {
+    resolveDateRange(props.rangePreset, props.todayDay, {
       customStartDay: props.customStartDay,
       customEndDay: props.customEndDay,
       snapshot: props.snapshot,
@@ -104,7 +107,7 @@ export function HistoryView(props: HistoryViewProps): JSX.Element {
   const handleSelectPreset = (nextPreset: DateRangePresetId) => {
     props.onSelectRangePreset(nextPreset);
     if (nextPreset !== 'custom') {
-      const next = DateRangeResolver.resolve(nextPreset, props.todayDay, {
+      const next = resolveDateRange(nextPreset, props.todayDay, {
         snapshot: props.snapshot,
         timeZone: props.timeZone,
       });
@@ -131,56 +134,9 @@ export function HistoryView(props: HistoryViewProps): JSX.Element {
       props.snapshot.habits.length === 0 && props.snapshot.tasks.every((t) => t.deletedAt !== null)
   );
 
-  const localAnalyticsSummary = createHistorySummarySelector({
-    isActive: () =>
-      props.analyticsSummary === undefined &&
-      !isDatabaseEmpty() &&
-      (props.subTab === 'calendar' || props.subTab === 'charts'),
-    snapshot: () => props.snapshot,
-    habitFilter: () => props.habitFilter,
-    rangePreset: () => props.rangePreset,
-    customStartDay: () => props.customStartDay,
-    customEndDay: () => props.customEndDay,
-    todayDay: () => props.todayDay,
-    timeZone: () => props.timeZone,
-  });
-
-  const analyticsSummary = createMemo(() =>
-    props.analyticsSummary !== undefined ? props.analyticsSummary : localAnalyticsSummary()
-  );
-
-  const localChartsReport = createHistoryChartsSelector({
-    isActive: () =>
-      props.chartsReport === undefined && !isDatabaseEmpty() && props.subTab === 'charts',
-    snapshot: () => props.snapshot,
-    habitFilter: () => props.habitFilter,
-    rangePreset: () => props.rangePreset,
-    customStartDay: () => props.customStartDay,
-    customEndDay: () => props.customEndDay,
-    todayDay: () => props.todayDay,
-    timeZone: () => props.timeZone,
-    summary: localAnalyticsSummary,
-  });
-
-  const chartsReport = createMemo(() =>
-    props.chartsReport !== undefined ? props.chartsReport : localChartsReport()
-  );
-
-  const localAdvancedReport = createAdvancedReportSelector({
-    isActive: () =>
-      props.advancedReport === undefined && !isDatabaseEmpty() && props.subTab === 'advanced',
-    snapshot: () => props.snapshot,
-    habitFilter: () => props.habitFilter,
-    rangePreset: () => props.rangePreset,
-    customStartDay: () => props.customStartDay,
-    customEndDay: () => props.customEndDay,
-    todayDay: () => props.todayDay,
-    timeZone: () => props.timeZone,
-  });
-
-  const advancedReport = createMemo(() =>
-    props.advancedReport !== undefined ? props.advancedReport : localAdvancedReport()
-  );
+  const analyticsSummary = () => props.analyticsSummary;
+  const chartsReport = () => props.chartsReport;
+  const advancedReport = () => props.advancedReport;
 
   const goPrevMonth = () => {
     if (viewMonth() === 1) {
@@ -296,17 +252,23 @@ export function HistoryView(props: HistoryViewProps): JSX.Element {
             />
 
             <Show when={props.subTab === 'charts' || props.subTab === 'advanced'}>
-              <HistoryRangePicker
-                preset={props.rangePreset}
-                customStartDay={props.customStartDay}
-                customEndDay={props.customEndDay}
-                resolvedRange={resolvedRange()}
-                todayDay={props.todayDay}
-                timeZone={props.timeZone}
-                onSelectPreset={handleSelectPreset}
-                onSelectCustomRange={handleSelectCustomRange}
-                onChangeTimeZone={props.onChangeTimeZone}
-              />
+              <Suspense
+                fallback={
+                  <div class="h-10 w-44 animate-pulse rounded-xl border border-white/[0.08] bg-surface" />
+                }
+              >
+                <HistoryRangePicker
+                  preset={props.rangePreset}
+                  customStartDay={props.customStartDay}
+                  customEndDay={props.customEndDay}
+                  resolvedRange={resolvedRange()}
+                  todayDay={props.todayDay}
+                  timeZone={props.timeZone}
+                  onSelectPreset={handleSelectPreset}
+                  onSelectCustomRange={handleSelectCustomRange}
+                  onChangeTimeZone={props.onChangeTimeZone}
+                />
+              </Suspense>
             </Show>
           </div>
 
@@ -337,53 +299,69 @@ export function HistoryView(props: HistoryViewProps): JSX.Element {
       >
         <Switch>
           <Match when={props.subTab === 'charts'}>
-            <Show when={chartsReport() && analyticsSummary()}>
-              <HistoryChartsPanel
-                habits={props.snapshot.habits}
-                targetHabits={targetHabits()}
-                habitFilter={props.habitFilter}
-                checkins={props.snapshot.checkins}
-                notes={props.snapshot.notes}
-                tasks={props.snapshot.tasks}
-                effectiveRangeStart={effectiveRangeStart()}
-                effectiveRangeEnd={effectiveRangeEnd()}
-                rangeLabel={resolvedRange().label}
-                timeZone={props.timeZone}
-                analyticsSummary={analyticsSummary()!}
-                perfectDays={chartsReport()!.perfectDays}
-                prevComparison={chartsReport()!.prevComparison}
-                habitTrends={chartsReport()!.habitTrends}
-                taskSummary={chartsReport()!.taskSummary}
-                taskOutcomeBuckets={chartsReport()!.taskOutcomeBuckets}
-                habitBreakdown={chartsReport()!.habitBreakdown}
-                heatmapData={chartsReport()!.heatmapData}
-                selectedDay={selectedDay()}
-                onSelectDay={(day) => setSelectedDay(day)}
-                onInspectDayInCalendar={inspectDayInCalendar}
-                onSelectHabitFilter={(filter) => props.onChangeHabitFilter(filter)}
-              />
-            </Show>
-          </Match>
-
-          <Match when={props.subTab === 'advanced'}>
-            <Show when={advancedReport()}>
-              {(report) => (
-                <HistoryAdvancedPanel
-                  report={report()}
+            <Suspense
+              fallback={
+                <div class="rounded-2xl border border-white/[0.08] bg-surface p-10 text-center text-sm text-ink-subtle">
+                  Loading charts...
+                </div>
+              }
+            >
+              <Show when={chartsReport() && analyticsSummary()}>
+                <HistoryChartsPanel
+                  habits={props.snapshot.habits}
+                  targetHabits={targetHabits()}
+                  habitFilter={props.habitFilter}
+                  checkins={props.snapshot.checkins}
+                  notes={props.snapshot.notes}
+                  tasks={props.snapshot.tasks}
                   effectiveRangeStart={effectiveRangeStart()}
                   effectiveRangeEnd={effectiveRangeEnd()}
                   rangeLabel={resolvedRange().label}
+                  timeZone={props.timeZone}
+                  analyticsSummary={analyticsSummary()!}
+                  perfectDays={chartsReport()!.perfectDays}
+                  prevComparison={chartsReport()!.prevComparison}
+                  habitTrends={chartsReport()!.habitTrends}
+                  taskSummary={chartsReport()!.taskSummary}
+                  taskOutcomeBuckets={chartsReport()!.taskOutcomeBuckets}
+                  habitBreakdown={chartsReport()!.habitBreakdown}
+                  heatmapData={chartsReport()!.heatmapData}
                   selectedDay={selectedDay()}
-                  heatmapMode={props.advancedHeatmapMode}
-                  notesFilter={props.advancedNotesFilter}
-                  onChangeHeatmapMode={props.onChangeAdvancedHeatmapMode}
-                  onChangeNotesFilter={props.onChangeAdvancedNotesFilter}
                   onSelectDay={(day) => setSelectedDay(day)}
                   onInspectDayInCalendar={inspectDayInCalendar}
                   onSelectHabitFilter={(filter) => props.onChangeHabitFilter(filter)}
                 />
-              )}
-            </Show>
+              </Show>
+            </Suspense>
+          </Match>
+
+          <Match when={props.subTab === 'advanced'}>
+            <Suspense
+              fallback={
+                <div class="rounded-2xl border border-white/[0.08] bg-surface p-10 text-center text-sm text-ink-subtle">
+                  Loading advanced analytics...
+                </div>
+              }
+            >
+              <Show when={advancedReport()}>
+                {(report) => (
+                  <HistoryAdvancedPanel
+                    report={report()}
+                    effectiveRangeStart={effectiveRangeStart()}
+                    effectiveRangeEnd={effectiveRangeEnd()}
+                    rangeLabel={resolvedRange().label}
+                    selectedDay={selectedDay()}
+                    heatmapMode={props.advancedHeatmapMode}
+                    notesFilter={props.advancedNotesFilter}
+                    onChangeHeatmapMode={props.onChangeAdvancedHeatmapMode}
+                    onChangeNotesFilter={props.onChangeAdvancedNotesFilter}
+                    onSelectDay={(day) => setSelectedDay(day)}
+                    onInspectDayInCalendar={inspectDayInCalendar}
+                    onSelectHabitFilter={(filter) => props.onChangeHabitFilter(filter)}
+                  />
+                )}
+              </Show>
+            </Suspense>
           </Match>
 
           <Match when={props.subTab === 'calendar'}>

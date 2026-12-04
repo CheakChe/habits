@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { onTestFinished, test } from 'vitest';
 import { ConcurrentSyncError, DriveSyncService } from '../src/sync/drive-sync-service';
-import { SnapshotCodec } from '../src/sync/snapshot-codec';
+import { packSnapshot, unpackSnapshot } from '../src/sync/snapshot-codec';
 import { DomainSnapshot } from '../src/types/domain';
 import { AuthError, NonRetryableError } from '../src/utils/helpers';
 
@@ -95,9 +95,9 @@ test('DriveSyncService enforces google mode and non-empty access token', async (
   );
 });
 
-test('DriveSyncService creates remote snapshot via POST on first sync and skips duplicate uploads', async (t) => {
+test('DriveSyncService creates remote snapshot via POST on first sync and skips duplicate uploads', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -155,7 +155,7 @@ test('DriveSyncService creates remote snapshot via POST on first sync and skips 
   );
   assert.deepEqual(metadata.parents, ['appDataFolder']);
   assert.equal(metadata.name, 'habits-snapshot.bin');
-  assert.deepEqual(SnapshotCodec.unpack(snapshotBytes), local);
+  assert.deepEqual(unpackSnapshot(snapshotBytes), local);
 
   // If confirmAndUpload is called again with an existing remoteFileId and identical cached bytes, it is a no-op
   const prepWithId = { ...prep, remoteFileId: 'file-123' };
@@ -164,9 +164,9 @@ test('DriveSyncService creates remote snapshot via POST on first sync and skips 
   assert.equal(requests.length, beforeCount);
 });
 
-test('DriveSyncService merges remote changes cleanly without uploading when remote already matches merged state', async (t) => {
+test('DriveSyncService merges remote changes cleanly without uploading when remote already matches merged state', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -185,7 +185,7 @@ test('DriveSyncService merges remote changes cleanly without uploading when remo
       },
     ],
   });
-  const remoteBytes = SnapshotCodec.pack(remoteSnapshot);
+  const remoteBytes = packSnapshot(remoteSnapshot);
 
   globalThis.fetch = (input: string | URL | Request): Promise<Response> => {
     const url = resolveFetchUrl(input);
@@ -221,9 +221,9 @@ test('DriveSyncService merges remote changes cleanly without uploading when remo
   assert.equal(prep.mergedSnapshot.habits[0].name, 'Updated on phone');
 });
 
-test('DriveSyncService detects optimistic concurrency conflicts before POST/PATCH and on HTTP 412', async (t) => {
+test('DriveSyncService detects optimistic concurrency conflicts before POST/PATCH and on HTTP 412', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -248,7 +248,7 @@ test('DriveSyncService detects optimistic concurrency conflicts before POST/PATC
   );
 
   // Case 2: Remote version changed before PATCH
-  const remoteBytes = SnapshotCodec.pack(makeSnapshot());
+  const remoteBytes = packSnapshot(makeSnapshot());
   let lookupVersionCall = 0;
   globalThis.fetch = (input: string | URL | Request): Promise<Response> => {
     const url = resolveFetchUrl(input);
@@ -330,9 +330,9 @@ test('DriveSyncService detects optimistic concurrency conflicts before POST/PATC
   );
 });
 
-test('DriveSyncService protects local data on corrupt/empty remote snapshots and maps HTTP status errors', async (t) => {
+test('DriveSyncService protects local data on corrupt/empty remote snapshots and maps HTTP status errors', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -394,9 +394,9 @@ test('DriveSyncService protects local data on corrupt/empty remote snapshots and
   assert.equal(authAttempts, 1);
 });
 
-test('DriveSyncService consolidates duplicate habits-snapshot.bin files and cleans them up after upload', async (t) => {
+test('DriveSyncService consolidates duplicate habits-snapshot.bin files and cleans them up after upload', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -444,8 +444,8 @@ test('DriveSyncService consolidates duplicate habits-snapshot.bin files and clea
     ],
   });
 
-  const primaryBytes = SnapshotCodec.pack(snapNewerRemote);
-  const dupBytes = SnapshotCodec.pack(snapDuplicateRemote);
+  const primaryBytes = packSnapshot(snapNewerRemote);
+  const dupBytes = packSnapshot(snapDuplicateRemote);
   const deletedFileIds: string[] = [];
   let patchPayload: Uint8Array | undefined;
 
@@ -524,17 +524,17 @@ test('DriveSyncService consolidates duplicate habits-snapshot.bin files and clea
 
   await service.confirmAndUpload('google', 'tok', prep);
   assert.ok(patchPayload);
-  assert.equal(SnapshotCodec.unpack(patchPayload).habits.length, 2);
+  assert.equal(unpackSnapshot(patchPayload).habits.length, 2);
   assert.deepEqual(deletedFileIds.sort(), ['dup-empty', 'dup-old']);
 });
 
-test('DriveSyncService prunes old revisions beyond keep limit after PATCH and leaves pinned revisions intact', async (t) => {
+test('DriveSyncService prunes old revisions beyond keep limit after PATCH and leaves pinned revisions intact', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
-  const remoteBytes = SnapshotCodec.pack(makeSnapshot());
+  const remoteBytes = packSnapshot(makeSnapshot());
   const localNewer = makeSnapshot({
     habits: [
       {
@@ -601,9 +601,9 @@ test('DriveSyncService prunes old revisions beyond keep limit after PATCH and le
   assert.deepEqual(deletedRevisionIds.sort(), ['1', '3']);
 });
 
-test('DriveSyncService lists, inspects, and restores historical revisions cleanly', async (t) => {
+test('DriveSyncService lists, inspects, and restores historical revisions cleanly', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -637,8 +637,8 @@ test('DriveSyncService lists, inspects, and restores historical revisions cleanl
       },
     ],
   });
-  const rev1Bytes = SnapshotCodec.pack(rev1Snap);
-  const rev2Bytes = SnapshotCodec.pack(rev2HeadSnap);
+  const rev1Bytes = packSnapshot(rev1Snap);
+  const rev2Bytes = packSnapshot(rev2HeadSnap);
   let restoredPatchBytes: Uint8Array | undefined;
 
   globalThis.fetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -711,12 +711,12 @@ test('DriveSyncService lists, inspects, and restores historical revisions cleanl
   assert.equal(restored.restoredSnapshot.habits[0].name, 'Clean Old State');
   assert.ok(restored.restoredSnapshot.habits[0].updatedAt > 9000);
   assert.ok(restoredPatchBytes);
-  assert.equal(SnapshotCodec.unpack(restoredPatchBytes).habits[0].name, 'Clean Old State');
+  assert.equal(unpackSnapshot(restoredPatchBytes).habits[0].name, 'Clean Old State');
 });
 
-test('DriveSyncService handles revision auth/empty/error states and tolerates cleanup failures', async (t) => {
+test('DriveSyncService handles revision auth/empty/error states and tolerates cleanup failures', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -759,15 +759,15 @@ test('DriveSyncService handles revision auth/empty/error states and tolerates cl
   await assert.rejects(() => service.inspectRevision('google', 'tok', 'file-1', 'rev-404'), /404/);
 });
 
-test('DriveSyncService.deleteAllRemoteData deletes paginated appDataFolder files, tolerates 404, and resets upload cache', async (t) => {
+test('DriveSyncService.deleteAllRemoteData deletes paginated appDataFolder files, tolerates 404, and resets upload cache', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
   const service = new DriveSyncService();
   const snap = makeSnapshot();
-  const snapBytes = SnapshotCodec.pack(snap);
+  const snapBytes = packSnapshot(snap);
   const deletedIds: string[] = [];
 
   globalThis.fetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -853,9 +853,9 @@ test('DriveSyncService.deleteAllRemoteData deletes paginated appDataFolder files
   );
 });
 
-test('DriveSyncService distinguishes AuthError (401/403 scope) from retryable 403 rateLimitExceeded and supports isRemoteUnchanged + skipPrecheck/skipRevisionPrune', async (t) => {
+test('DriveSyncService distinguishes AuthError (401/403 scope) from retryable 403 rateLimitExceeded and supports isRemoteUnchanged + skipPrecheck/skipRevisionPrune', async () => {
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
 
@@ -928,9 +928,7 @@ test('DriveSyncService distinguishes AuthError (401/403 scope) from retryable 40
     }
     if (method === 'GET' && url.includes('alt=media')) {
       mediaDownloadCount += 1;
-      return Promise.resolve(
-        new Response(new Uint8Array(SnapshotCodec.pack(snap)), { status: 200 })
-      );
+      return Promise.resolve(new Response(new Uint8Array(packSnapshot(snap)), { status: 200 }));
     }
     if (method === 'PATCH' && url.includes('/upload/drive/v3/files/file-fast')) {
       remoteVersion = '11';

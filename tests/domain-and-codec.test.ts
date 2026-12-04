@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { SnapshotCodec } from '../src/sync/snapshot-codec';
-import { SnapshotMerger } from '../src/sync/snapshot-merger';
+import { test } from 'vitest';
+import { packSnapshot, unpackSnapshot } from '../src/sync/snapshot-codec';
+import { mergeSnapshots, rebaseSnapshotForRestore } from '../src/sync/snapshot-merger';
 import { DomainSnapshot, Habit, HabitCheckin, Task } from '../src/types/domain';
 import { CivilCalendar } from '../src/utils/civil-calendar';
-import { StreakCalculator } from '../src/utils/streak-calculator';
-import { TaskAnalytics } from '../src/utils/task-analytics';
-import { TodayBoard } from '../src/utils/today-board';
+import { calculateHabitStreaks } from '../src/utils/streaks/habit-metrics';
+import { weeklyCompletedTaskCounts } from '../src/utils/task-analytics';
+import { getTodayAndOverdueTasks } from '../src/utils/today-board';
 
 test('CivilCalendar handles month boundaries, leap days, and weekday bits', () => {
   const feb28 = CivilCalendar.fromLocalDate(2024, 2, 28);
@@ -45,7 +45,7 @@ test('StreakCalculator skips unscheduled days and handles zero scheduled days', 
     { habitId: 'h-1', dayIndex: nextMon, done: true, updatedAt: 1003 },
   ];
 
-  const metrics = StreakCalculator.calculate(habit, checkins, startMon, nextMon, false);
+  const metrics = calculateHabitStreaks(habit, checkins, startMon, nextMon, false);
   assert.equal(metrics.currentStreak, 3);
   assert.equal(metrics.longestStreak, 3);
   assert.equal(metrics.scheduledDays, 3);
@@ -54,11 +54,11 @@ test('StreakCalculator skips unscheduled days and handles zero scheduled days', 
 
   const thu = startMon + 3;
   const sun = startMon + 6;
-  const zeroScheduled = StreakCalculator.calculate(habit, checkins, thu, sun, false);
+  const zeroScheduled = calculateHabitStreaks(habit, checkins, thu, sun, false);
   assert.equal(zeroScheduled.scheduledDays, 0);
   assert.equal(zeroScheduled.completionRate, 0);
 
-  const emptyPeriod = StreakCalculator.calculate(habit, checkins, nextMon + 5, nextMon + 1, false);
+  const emptyPeriod = calculateHabitStreaks(habit, checkins, nextMon + 5, nextMon + 1, false);
   assert.equal(emptyPeriod.scheduledDays, 0);
   assert.equal(emptyPeriod.completionRate, 0);
 });
@@ -165,17 +165,17 @@ test('SnapshotCodec round-trip preserves all domain fields including tombstones 
     ],
   };
 
-  const packed = SnapshotCodec.pack(domain);
-  const unpacked = SnapshotCodec.unpack(packed);
+  const packed = packSnapshot(domain);
+  const unpacked = unpackSnapshot(packed);
   assert.deepEqual(unpacked, domain);
 
   const empty: DomainSnapshot = { habits: [], checkins: [], notes: [], tasks: [] };
-  assert.deepEqual(SnapshotCodec.unpack(SnapshotCodec.pack(empty)), empty);
+  assert.deepEqual(unpackSnapshot(packSnapshot(empty)), empty);
 
   const tampered = packed.slice();
   tampered[tampered.length - 6] ^= 0xff;
-  assert.throws(() => SnapshotCodec.unpack(tampered));
-  assert.throws(() => SnapshotCodec.unpack(new Uint8Array([1, 2, 3])));
+  assert.throws(() => unpackSnapshot(tampered));
+  assert.throws(() => unpackSnapshot(new Uint8Array([1, 2, 3])));
 });
 
 test('SnapshotMerger keeps newest updatedAt, propagates task tombstones, and merges distinct offline UUIDs cleanly', () => {
@@ -306,7 +306,7 @@ test('SnapshotMerger keeps newest updatedAt, propagates task tombstones, and mer
     ],
   };
 
-  const merged = SnapshotMerger.merge(local, remote);
+  const merged = mergeSnapshots(local, remote);
 
   assert.equal(merged.habits.length, 3);
   assert.equal(merged.habits.find((h) => h.id === 'h-run')?.name, 'Morning Run');
@@ -376,7 +376,7 @@ test('SnapshotMerger eliminates A->B->A habit and task duplication across offlin
       },
     ],
   };
-  let cloud = SnapshotCodec.unpack(SnapshotCodec.pack(deviceA));
+  let cloud = unpackSnapshot(packSnapshot(deviceA));
 
   // Step 2: Device B offline creates Read (earlier createdAt=100) and Task B, then syncs with cloud.
   const deviceB: DomainSnapshot = {
@@ -418,7 +418,7 @@ test('SnapshotMerger eliminates A->B->A habit and task duplication across offlin
       },
     ],
   };
-  const bMerged = SnapshotMerger.merge(deviceB, cloud);
+  const bMerged = mergeSnapshots(deviceB, cloud);
   assert.deepEqual(
     bMerged.habits.map((h) => h.name),
     ['Read', 'Run']
@@ -427,7 +427,7 @@ test('SnapshotMerger eliminates A->B->A habit and task duplication across offlin
     bMerged.tasks.map((t) => t.title),
     ['Task B', 'Task A']
   );
-  cloud = SnapshotCodec.unpack(SnapshotCodec.pack(bMerged));
+  cloud = unpackSnapshot(packSnapshot(bMerged));
 
   // Step 3: Device A logs an offline check-in & note on Run before syncing back with cloud.
   const deviceALater: DomainSnapshot = {
@@ -451,7 +451,7 @@ test('SnapshotMerger eliminates A->B->A habit and task duplication across offlin
     ],
   };
 
-  const aMerged = SnapshotMerger.merge(deviceALater, cloud);
+  const aMerged = mergeSnapshots(deviceALater, cloud);
   assert.equal(aMerged.habits.length, 2);
   assert.deepEqual(
     aMerged.habits.map((h) => [h.id, h.name]),
@@ -475,7 +475,7 @@ test('SnapshotMerger eliminates A->B->A habit and task duplication across offlin
   assert.equal(aMerged.notes[0].text, 'Second run');
 
   // Step 4: Repeated merge remains strictly idempotent
-  assert.deepEqual(SnapshotMerger.merge(aMerged, cloud), aMerged);
+  assert.deepEqual(mergeSnapshots(aMerged, cloud), aMerged);
 });
 
 test('TaskAnalytics and TodayBoard ignore deleted tombstone tasks', () => {
@@ -522,10 +522,10 @@ test('TaskAnalytics and TodayBoard ignore deleted tombstone tasks', () => {
       updatedAt: tsToday,
     },
   ];
-  const buckets = TaskAnalytics.weeklyCompletedCounts(tasks, today, 4);
+  const buckets = weeklyCompletedTaskCounts(tasks, today, 4);
   assert.equal(buckets[3].count, 1);
 
-  const board = TodayBoard.getTodayAndOverdueTasks(tasks, today);
+  const board = getTodayAndOverdueTasks(tasks, today);
   assert.equal(board.overdue.length, 0);
   assert.equal(board.dueToday.length, 0);
 });
@@ -598,16 +598,255 @@ test('SnapshotMerger.rebaseForRestore ensures restored historical records beat n
     ],
   };
 
-  const rebased = SnapshotMerger.rebaseForRestore(oldGoodRevision, [badNewerOtherDevice], 1000);
+  const rebased = rebaseSnapshotForRestore(oldGoodRevision, [badNewerOtherDevice], 1000);
   assert.equal(rebased.habits[0].updatedAt, 100000);
   assert.equal(rebased.habits[0].createdAt, 100);
   assert.equal(rebased.tasks[0].completedDay, day1);
 
   // When another device with bad newer edits syncs later, restored revision wins!
-  const mergedLater = SnapshotMerger.merge(badNewerOtherDevice, rebased);
+  const mergedLater = mergeSnapshots(badNewerOtherDevice, rebased);
   assert.equal(mergedLater.habits[0].name, 'Good Name');
   assert.equal(mergedLater.habits[0].archivedAt, null);
   assert.equal(mergedLater.checkins[0].done, true);
   assert.equal(mergedLater.notes[0].text, 'Keep me');
   assert.equal(mergedLater.tasks[0].deletedAt, null);
+});
+
+test('SnapshotMerger resolves equal updatedAt ties commutatively, associatively, and tombstone-first across all entities and settings', () => {
+  const day1 = 20770;
+  const ts = 50000;
+
+  const snapA: DomainSnapshot = {
+    habits: [
+      {
+        id: 'h-tie',
+        name: 'Alpha Run',
+        color: '#3B82F6',
+        badge: { kind: 'icon', id: 'run' },
+        weekdays: 127,
+        weeklyTarget: null,
+        dailyTarget: 10,
+        unit: 'km',
+        startDay: day1,
+        archivedAt: null,
+        createdAt: 100,
+        updatedAt: ts,
+      },
+    ],
+    checkins: [{ habitId: 'h-tie', dayIndex: day1, done: true, value: 10, updatedAt: ts }],
+    notes: [{ habitId: 'h-tie', dayIndex: day1, text: 'First note', updatedAt: ts }],
+    tasks: [
+      {
+        id: 't-tie-alive',
+        title: 'Task Alpha',
+        note: 'A',
+        dueDay: day1,
+        done: false,
+        status: 'open',
+        completedDay: null,
+        repeatable: false,
+        deletedAt: null,
+        createdAt: 100,
+        updatedAt: ts,
+      },
+      {
+        id: 't-tie-del',
+        title: 'Edited on A',
+        note: '',
+        dueDay: day1,
+        done: true,
+        status: 'done',
+        completedDay: day1,
+        repeatable: false,
+        deletedAt: null,
+        createdAt: 150,
+        updatedAt: ts,
+      },
+    ],
+    reminderSlots: [
+      {
+        id: 'slot-alive',
+        label: 'Morning A',
+        time: '08:00',
+        createdAt: 100,
+        updatedAt: ts,
+        deletedAt: null,
+      },
+      {
+        id: 'slot-del',
+        label: 'Deleted Slot',
+        time: '09:00',
+        createdAt: 120,
+        updatedAt: ts,
+        deletedAt: null,
+      },
+    ],
+    settings: {
+      timeZone: 'UTC',
+      timeZoneUpdatedAt: ts,
+      horizonDays: 3,
+      calendarEnabled: false,
+      calendarId: null,
+      calendarTimeZone: null,
+      remindersUpdatedAt: ts,
+    },
+  };
+
+  const snapB: DomainSnapshot = {
+    habits: [
+      {
+        id: 'h-tie',
+        updatedAt: ts,
+        createdAt: 100,
+        archivedAt: null,
+        startDay: day1,
+        weeklyTarget: null,
+        weekdays: 127,
+        color: '#22C55E',
+        name: 'Beta Run',
+        badge: { kind: 'emoji', value: '🏃' },
+        dailyTarget: 12,
+        unit: 'km',
+      },
+    ],
+    checkins: [{ habitId: 'h-tie', dayIndex: day1, done: false, value: 4, updatedAt: ts }],
+    notes: [{ habitId: 'h-tie', dayIndex: day1, text: 'Second note', updatedAt: ts }],
+    tasks: [
+      {
+        id: 't-tie-alive',
+        title: 'Task Beta',
+        note: 'B',
+        dueDay: day1 + 1,
+        done: true,
+        status: 'done',
+        completedDay: day1,
+        repeatable: false,
+        deletedAt: null,
+        createdAt: 100,
+        updatedAt: ts,
+      },
+      {
+        id: 't-tie-del',
+        title: 'Deleted on B',
+        note: '',
+        dueDay: day1,
+        done: false,
+        status: 'open',
+        completedDay: null,
+        repeatable: false,
+        deletedAt: ts,
+        createdAt: 150,
+        updatedAt: ts,
+      },
+    ],
+    reminderSlots: [
+      {
+        id: 'slot-alive',
+        label: 'Morning B',
+        time: '08:30',
+        createdAt: 100,
+        updatedAt: ts,
+        deletedAt: null,
+      },
+      {
+        id: 'slot-del',
+        label: 'Deleted Slot',
+        time: '09:00',
+        createdAt: 120,
+        updatedAt: ts,
+        deletedAt: ts,
+      },
+    ],
+    settings: {
+      timeZone: 'Europe/Berlin',
+      timeZoneUpdatedAt: ts,
+      horizonDays: 5,
+      calendarEnabled: true,
+      calendarId: 'cal-b',
+      calendarTimeZone: 'Europe/Berlin',
+      remindersUpdatedAt: ts,
+    },
+  };
+
+  const snapC: DomainSnapshot = {
+    habits: [
+      {
+        id: 'h-tie',
+        name: 'Gamma Run',
+        color: '#A855F7',
+        weekdays: 127,
+        weeklyTarget: null,
+        dailyTarget: 8,
+        unit: 'km',
+        startDay: day1,
+        archivedAt: null,
+        createdAt: 100,
+        updatedAt: ts,
+      },
+    ],
+    checkins: [{ habitId: 'h-tie', dayIndex: day1, done: true, value: 8, updatedAt: ts }],
+    notes: [{ habitId: 'h-tie', dayIndex: day1, text: 'Third note', updatedAt: ts }],
+    tasks: [
+      {
+        id: 't-tie-alive',
+        title: 'Task Gamma',
+        note: 'C',
+        dueDay: null,
+        done: false,
+        status: 'not_done',
+        completedDay: null,
+        repeatable: true,
+        deletedAt: null,
+        createdAt: 100,
+        updatedAt: ts,
+      },
+    ],
+    reminderSlots: [],
+    settings: {
+      timeZone: 'America/New_York',
+      timeZoneUpdatedAt: ts,
+      horizonDays: 2,
+      calendarEnabled: true,
+      calendarId: 'cal-c',
+      calendarTimeZone: 'America/New_York',
+      remindersUpdatedAt: ts,
+    },
+  };
+
+  // Commutativity: merge(A, B) === merge(B, A)
+  const ab = mergeSnapshots(snapA, snapB);
+  const ba = mergeSnapshots(snapB, snapA);
+  assert.deepEqual(ab, ba);
+  assert.deepEqual(mergeSnapshots(ab, ab), ab);
+
+  // Semantic checks inside tie-break:
+  // - Tombstones win on equal updatedAt regardless of argument order
+  assert.equal(ab.tasks.find((t) => t.id === 't-tie-del')?.deletedAt, ts);
+  assert.equal(ab.reminderSlots?.find((s) => s.id === 'slot-del')?.deletedAt, ts);
+  assert.equal(ab.settings?.timeZone, 'Europe/Berlin');
+  assert.equal(ab.settings?.calendarId, 'cal-b');
+
+  // Commutativity between two non-UTC timezones and two non-null calendar settings
+  const bc = mergeSnapshots(snapB, snapC);
+  const cb = mergeSnapshots(snapC, snapB);
+  assert.deepEqual(bc, cb);
+
+  // Associativity across 3 conflicting snapshots at identical updatedAt
+  const ab_c = mergeSnapshots(ab, snapC);
+  const a_bc = mergeSnapshots(snapA, bc);
+  assert.deepEqual(ab_c, a_bc);
+  assert.deepEqual(mergeSnapshots(snapC, ab), ab_c);
+
+  // rebaseForRestore liveSettings selection is also order-independent on equal remindersUpdatedAt
+  const rebasedBC = rebaseSnapshotForRestore(
+    { habits: [], checkins: [], notes: [], tasks: [] },
+    [snapB, snapC],
+    ts + 100
+  );
+  const rebasedCB = rebaseSnapshotForRestore(
+    { habits: [], checkins: [], notes: [], tasks: [] },
+    [snapC, snapB],
+    ts + 100
+  );
+  assert.deepEqual(rebasedBC.settings, rebasedCB.settings);
 });

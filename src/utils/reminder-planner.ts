@@ -1,24 +1,25 @@
+import { DomainSnapshot, Habit, HabitCheckin, ReminderSlot, Task } from '../types/domain';
+import type { DesiredReminderEvent } from '../types/sync';
+import { CivilCalendar } from './civil-calendar';
 import {
-  DomainSnapshot,
-  Habit,
-  HabitCheckin,
-  ReminderSlot,
-  Task,
-  compareByCreatedAtAndId,
   normalizeReminderSlotIds,
   normalizeReminderSlotLabel,
   normalizeReminderSlotTime,
-} from '../types/domain';
-import { CivilCalendar } from './civil-calendar';
-import { HabitSchedule } from './habit-schedule';
-import { TodayBoard } from './today-board';
+} from './domain-normalizers';
+import { compareByCreatedAtAndId } from './entity-helpers';
+import { getHabitScheduleAtDay, isHabitCheckinDoneForDay } from './habit-schedule';
+import {
+  getFlexibleWeekStatus,
+  getScheduledHabits,
+  getTaskStatus,
+  getTodayAndOverdueTasks,
+} from './today-board';
 
 export type BadgePermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
 
 export interface ReminderPreferences {
   badgeEnabled: boolean;
   calendarEnabled: boolean;
-  taskReminderSlotId: string | null;
   horizonDays: number; // 1..7
   calendarId: string | null;
   calendarTimeZone: string | null;
@@ -35,24 +36,9 @@ export interface TodayPendingSummary {
   totalPendingCount: number;
 }
 
-export interface DesiredReminderEvent {
-  dayIndex: number;
-  slotId: string;
-  slotLabel: string;
-  slotTime: string;
-  dateStr: string;
-  summary: string;
-  description: string;
-  startDateTime: string;
-  endDateTime: string;
-  timeZone: string;
-  signature: string;
-}
-
 export const DEFAULT_REMINDER_PREFERENCES: ReminderPreferences = {
   badgeEnabled: true,
   calendarEnabled: false,
-  taskReminderSlotId: null,
   horizonDays: 3,
   calendarId: null,
   calendarTimeZone: null,
@@ -92,13 +78,6 @@ export class ReminderPlanner {
     return normalizeReminderSlotTime(raw, '20:00');
   }
 
-  public static normalizeTaskReminderSlotId(raw: unknown): string | null {
-    if (typeof raw === 'string' && raw.trim().length > 0) {
-      return raw.trim();
-    }
-    return null;
-  }
-
   public static normalizeHorizonDays(raw: unknown): number {
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return 3;
     return Math.min(7, Math.max(1, Math.trunc(raw)));
@@ -112,7 +91,6 @@ export class ReminderPlanner {
     return {
       badgeEnabled: typeof obj.badgeEnabled === 'boolean' ? obj.badgeEnabled : true,
       calendarEnabled: typeof obj.calendarEnabled === 'boolean' ? obj.calendarEnabled : false,
-      taskReminderSlotId: ReminderPlanner.normalizeTaskReminderSlotId(obj.taskReminderSlotId),
       horizonDays: ReminderPlanner.normalizeHorizonDays(obj.horizonDays),
       calendarId:
         typeof obj.calendarId === 'string' && obj.calendarId.trim().length > 0
@@ -183,7 +161,7 @@ export class ReminderPlanner {
         const habitCheckins = getHabitCheckins(habit.id);
         let todayEntry: HabitCheckin | undefined;
         let weekCheckins: HabitCheckin[] | null = null;
-        const isFlex = HabitSchedule.getAtDay(habit, todayDay).weeklyTarget !== null;
+        const isFlex = getHabitScheduleAtDay(habit, todayDay).weeklyTarget !== null;
 
         for (let i = habitCheckins.length - 1; i >= 0; i--) {
           const entry = habitCheckins[i];
@@ -196,12 +174,12 @@ export class ReminderPlanner {
           }
         }
 
-        if (todayEntry && HabitSchedule.isCheckinDoneForDay(habit, todayEntry, todayDay)) {
+        if (todayEntry && isHabitCheckinDoneForDay(habit, todayEntry, todayDay)) {
           doneTodayIds.add(habit.id);
         }
 
         if (isFlex) {
-          const flex = TodayBoard.getFlexibleWeekStatus(habit, weekCheckins ?? [], todayDay);
+          const flex = getFlexibleWeekStatus(habit, weekCheckins ?? [], todayDay);
           if (
             flex !== null &&
             (flex.isDoneOnDay || (flex.isEligibleDay && flex.doneInWeek < flex.effectiveTarget))
@@ -209,7 +187,7 @@ export class ReminderPlanner {
             scheduledToday.push(habit);
           }
         } else {
-          const sched = HabitSchedule.getAtDay(habit, todayDay);
+          const sched = getHabitScheduleAtDay(habit, todayDay);
           if (CivilCalendar.isScheduled(sched.weekdays, todayDay)) {
             scheduledToday.push(habit);
           }
@@ -217,7 +195,7 @@ export class ReminderPlanner {
       }
       scheduledToday.sort(compareByCreatedAtAndId);
     } else {
-      scheduledToday = TodayBoard.getScheduledHabits(snapshot.habits, todayDay, snapshot.checkins);
+      scheduledToday = getScheduledHabits(snapshot.habits, todayDay, snapshot.checkins);
       const habitById = new Map<string, Habit>();
       for (const h of snapshot.habits) {
         habitById.set(h.id, h);
@@ -225,14 +203,14 @@ export class ReminderPlanner {
       for (const c of snapshot.checkins) {
         if (c.dayIndex !== todayDay) continue;
         const habit = habitById.get(c.habitId);
-        if (habit && HabitSchedule.isCheckinDoneForDay(habit, c, todayDay)) {
+        if (habit && isHabitCheckinDoneForDay(habit, c, todayDay)) {
           doneTodayIds.add(c.habitId);
         }
       }
     }
 
     const unfinishedHabits = scheduledToday.filter((h) => !doneTodayIds.has(h.id));
-    const { overdue, dueToday } = TodayBoard.getTodayAndOverdueTasks(snapshot.tasks, todayDay);
+    const { overdue, dueToday } = getTodayAndOverdueTasks(snapshot.tasks, todayDay);
 
     return {
       unfinishedHabits,
@@ -247,19 +225,13 @@ export class ReminderPlanner {
   public static buildDesiredEvents(
     snapshot: DomainSnapshot,
     todayDay: number,
-    prefs: Pick<ReminderPreferences, 'taskReminderSlotId' | 'horizonDays'>,
+    prefs: Pick<ReminderPreferences, 'horizonDays'>,
     trackerTimeZone: string
   ): DesiredReminderEvent[] {
     const activeSlots = ReminderPlanner.getActiveSlots(snapshot);
     if (activeSlots.length === 0) {
       return [];
     }
-
-    const activeSlotIds = new Set(activeSlots.map((s) => s.id));
-    const taskSlotId =
-      prefs.taskReminderSlotId && activeSlotIds.has(prefs.taskReminderSlotId)
-        ? prefs.taskReminderSlotId
-        : null;
 
     const horizonDays = ReminderPlanner.normalizeHorizonDays(prefs.horizonDays);
     const timeZone = ReminderPlanner.resolveCalendarTimeZone(trackerTimeZone);
@@ -287,26 +259,18 @@ export class ReminderPlanner {
           if (habit.archivedAt !== null || habit.startDay > dayIndex) {
             return false;
           }
-          const sched = HabitSchedule.getAtDay(habit, dayIndex);
+          const sched = getHabitScheduleAtDay(habit, dayIndex);
           if (sched.weeklyTarget !== null) {
             const eligibleMask = sched.weekdays & 0x7f || 0x7f;
             if (!CivilCalendar.isScheduled(eligibleMask, dayIndex)) {
               return false;
             }
             if (dayWeekStart === todayWeekStart) {
-              const flexToday = TodayBoard.getFlexibleWeekStatus(
-                habit,
-                snapshot.checkins,
-                todayDay
-              );
+              const flexToday = getFlexibleWeekStatus(habit, snapshot.checkins, todayDay);
               if (flexToday !== null) {
                 return flexToday.remainingNeeded > 0;
               }
-              const flexTargetDay = TodayBoard.getFlexibleWeekStatus(
-                habit,
-                snapshot.checkins,
-                dayIndex
-              );
+              const flexTargetDay = getFlexibleWeekStatus(habit, snapshot.checkins, dayIndex);
               return flexTargetDay ? flexTargetDay.remainingNeeded > 0 : true;
             }
             return true;
@@ -316,9 +280,7 @@ export class ReminderPlanner {
 
         dueOnDayTasks = snapshot.tasks.filter(
           (task) =>
-            task.deletedAt === null &&
-            TodayBoard.getStatus(task) === 'open' &&
-            task.dueDay === dayIndex
+            task.deletedAt === null && getTaskStatus(task) === 'open' && task.dueDay === dayIndex
         );
 
         if (pendingHabits.length === 0 && dueOnDayTasks.length === 0) {
@@ -328,13 +290,8 @@ export class ReminderPlanner {
 
       const dateStr = CivilCalendar.toInputDateValue(dayIndex);
 
-      const taskMatchesSlot = (task: Task, slotId: string): boolean => {
-        const explicitIds = ReminderPlanner.getTaskActiveSlotIds(task, activeSlotIds);
-        if (explicitIds.length > 0) {
-          return explicitIds.includes(slotId);
-        }
-        return taskSlotId !== null && slotId === taskSlotId;
-      };
+      const taskMatchesSlot = (task: Task, slotId: string): boolean =>
+        normalizeReminderSlotIds(task.reminderSlotIds).includes(slotId);
 
       for (const slot of activeSlots) {
         const slotHabits = pendingHabits.filter((h) =>
@@ -419,6 +376,8 @@ export class ReminderPlanner {
           dateStr,
           summary,
           description,
+          habitsCount: slotHabits.length,
+          tasksCount,
           startDateTime,
           endDateTime,
           timeZone,
@@ -433,19 +392,14 @@ export class ReminderPlanner {
   public static computeStateSignature(
     snapshot: DomainSnapshot,
     todayDay: number,
-    prefs: Pick<ReminderPreferences, 'taskReminderSlotId' | 'horizonDays'>,
+    prefs: Pick<ReminderPreferences, 'horizonDays'>,
     trackerTimeZone: string
   ): string {
     const timeZone = ReminderPlanner.resolveCalendarTimeZone(trackerTimeZone);
     const activeSlots = ReminderPlanner.getActiveSlots(snapshot);
-    const taskSlotId =
-      prefs.taskReminderSlotId && activeSlots.some((s) => s.id === prefs.taskReminderSlotId)
-        ? prefs.taskReminderSlotId
-        : null;
     const events = ReminderPlanner.buildDesiredEvents(snapshot, todayDay, prefs, trackerTimeZone);
     return JSON.stringify({
       todayDay,
-      taskReminderSlotId: taskSlotId,
       horizonDays: ReminderPlanner.normalizeHorizonDays(prefs.horizonDays),
       timeZone,
       slots: activeSlots.map((s) => `${s.id}:${s.time}:${s.label}`),

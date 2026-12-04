@@ -1,26 +1,73 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { SnapshotCodec } from '../src/sync/snapshot-codec';
+import { test } from 'vitest';
+import { packSnapshot, unpackSnapshot } from '../src/sync/snapshot-codec';
 import {
   DomainSnapshot,
   Habit,
   HabitCheckin,
   HabitNote,
+  ReminderSlot,
   Task,
+} from '../src/types/domain';
+import { computeAdvancedAnalytics } from '../src/utils/advanced-analytics';
+import {
+  computeHabitTrendBuckets,
+  computeHabitTrendDeltas,
+  computeHabitVolumeBuckets,
+  computePerfectDaysSummary,
+  computeWeekdayHabitStats,
+  computeWeekdayTaskStats,
+  summarizeHabitVolume,
+} from '../src/utils/charts-analytics';
+import { CivilCalendar } from '../src/utils/civil-calendar';
+import {
+  DATE_RANGE_PRESETS,
+  classifyDayCellTone,
+  getPreviousPeriodRange,
+  resolveDateRange,
+} from '../src/utils/date-range';
+import {
   normalizeCheckinValue,
   normalizeDailyTarget,
   normalizeHabitUnit,
-} from '../src/types/domain';
-import { AdvancedAnalytics } from '../src/utils/advanced-analytics';
-import { ChartsAnalytics } from '../src/utils/charts-analytics';
-import { CivilCalendar } from '../src/utils/civil-calendar';
-import { DATE_RANGE_PRESETS, DateRangeResolver, DayCellClassifier } from '../src/utils/date-range';
+} from '../src/utils/domain-normalizers';
 import { HabitAppearance } from '../src/utils/habit-appearance';
-import { HabitSchedule } from '../src/utils/habit-schedule';
-import { Helpers, NonRetryableError } from '../src/utils/helpers';
-import { StreakCalculator } from '../src/utils/streak-calculator';
-import { TaskAnalytics } from '../src/utils/task-analytics';
-import { TodayBoard } from '../src/utils/today-board';
+import {
+  getHabitCheckinValueForDay,
+  getHabitScheduleAtDay,
+  isHabitCheckinDoneForDay,
+} from '../src/utils/habit-schedule';
+import { NonRetryableError, bytesEqual, formatByteSize, withRetry } from '../src/utils/helpers';
+import {
+  calculateHabitStreaks,
+  calculateWeeklyProgress,
+  getStreakMilestone,
+  isExactStreakMilestone,
+} from '../src/utils/streaks/habit-metrics';
+import {
+  computePeriodDayStats,
+  summarizeHabitsForPeriod,
+  summarizeHabitsForRange,
+} from '../src/utils/streaks/period-stats';
+import {
+  computeRangeCompletedTaskBuckets,
+  computeTaskOutcomeBuckets,
+  countCompletedTasksInRange,
+  getTasksForDay,
+  summarizeTaskRange,
+  weeklyCompletedTaskCounts,
+} from '../src/utils/task-analytics';
+import {
+  filterTasks,
+  getEarliestHabitReminderTime,
+  getFlexibleWeekStatus,
+  getNoDateTasks,
+  getScheduledHabits,
+  getTodayAndOverdueTasks,
+  sortHabits,
+  sortTodayHabits,
+  suggestNextOccurrenceDueDay,
+} from '../src/utils/today-board';
 
 test('CivilCalendar converts dates, leap years, negative dayIndex, and weekday bits', () => {
   // 1970-01-01 was Thursday -> dayIndex 0, bit 3 (0=Mon..6=Sun)
@@ -120,7 +167,7 @@ test('StreakCalculator handles allowPendingEndDay, broken streaks, longest vs cu
   ];
 
   // With allowPendingEndDay = true, pending day 6 preserves streak of 2
-  const pendingAllowed = StreakCalculator.calculate(habit, checkins, mon + 4, mon + 6, true);
+  const pendingAllowed = calculateHabitStreaks(habit, checkins, mon + 4, mon + 6, true);
   assert.equal(pendingAllowed.currentStreak, 2);
   assert.equal(pendingAllowed.longestStreak, 3);
   assert.equal(pendingAllowed.scheduledDays, 3);
@@ -128,14 +175,14 @@ test('StreakCalculator handles allowPendingEndDay, broken streaks, longest vs cu
   assert.ok(Math.abs(pendingAllowed.completionRate - 2 / 3) < 1e-9);
 
   // With allowPendingEndDay = false, incomplete end day breaks currentStreak to 0
-  const strictEnd = StreakCalculator.calculate(habit, checkins, mon, mon + 6, false);
+  const strictEnd = calculateHabitStreaks(habit, checkins, mon, mon + 6, false);
   assert.equal(strictEnd.currentStreak, 0);
   assert.equal(strictEnd.longestStreak, 3);
   assert.equal(strictEnd.scheduledDays, 7);
   assert.equal(strictEnd.completedScheduledDays, 5);
 });
 
-test('StreakCalculator ignores off-schedule check-ins in scheduled metrics', () => {
+test('calculateHabitStreaks ignores off-schedule check-ins in scheduled metrics', () => {
   const mon = CivilCalendar.fromLocalDate(2026, 11, 2);
   const habit: Habit = {
     id: 'h-1',
@@ -153,14 +200,14 @@ test('StreakCalculator ignores off-schedule check-ins in scheduled metrics', () 
     { habitId: 'h-1', dayIndex: mon + 5, done: true, updatedAt: 1 }, // Sat (off-schedule)
   ];
 
-  const metrics = StreakCalculator.calculate(habit, checkins, mon + 4, mon + 6, true);
+  const metrics = calculateHabitStreaks(habit, checkins, mon + 4, mon + 6, true);
   assert.equal(metrics.scheduledDays, 1);
   assert.equal(metrics.completedScheduledDays, 1);
   assert.equal(metrics.currentStreak, 1);
   assert.equal(metrics.completionRate, 1);
 });
 
-test('StreakCalculator.calculateWeeklyProgress respects habit weekdays and startDay', () => {
+test('calculateWeeklyProgress respects habit weekdays and startDay', () => {
   const mon = CivilCalendar.fromLocalDate(2026, 11, 16); // Monday
   const wed = mon + 2;
   const fri = mon + 4;
@@ -184,7 +231,7 @@ test('StreakCalculator.calculateWeeklyProgress respects habit weekdays and start
     { habitId: 'h-1', dayIndex: mon + 1, done: true, updatedAt: 1 }, // Tue off-schedule ignored
     { habitId: 'h-1', dayIndex: wed, done: true, updatedAt: 1 },
   ];
-  const midWeek = StreakCalculator.calculateWeeklyProgress(mwfHabit, checkinsPartial, wed);
+  const midWeek = calculateWeeklyProgress(mwfHabit, checkinsPartial, wed);
   assert.equal(midWeek.weekStart, mon);
   assert.equal(midWeek.weekEnd, mon + 6);
   assert.equal(midWeek.completedDays, 2);
@@ -196,14 +243,14 @@ test('StreakCalculator.calculateWeeklyProgress respects habit weekdays and start
     ...checkinsPartial,
     { habitId: 'h-1', dayIndex: fri, done: true, updatedAt: 2 },
   ];
-  const fullWeek = StreakCalculator.calculateWeeklyProgress(mwfHabit, checkinsDone, fri);
+  const fullWeek = calculateWeeklyProgress(mwfHabit, checkinsDone, fri);
   assert.equal(fullWeek.completedDays, 3);
   assert.equal(fullWeek.scheduledDays, 3);
   assert.equal(fullWeek.isComplete, true);
 
   // Habit started on Wednesday (only Wed & Fri scheduled this week -> 2 scheduled)
   const midWeekStartHabit: Habit = { ...mwfHabit, id: 'h-2', startDay: wed };
-  const startedWed = StreakCalculator.calculateWeeklyProgress(
+  const startedWed = calculateWeeklyProgress(
     midWeekStartHabit,
     [{ habitId: 'h-2', dayIndex: wed, done: true, updatedAt: 1 }],
     wed
@@ -214,27 +261,27 @@ test('StreakCalculator.calculateWeeklyProgress respects habit weekdays and start
 
   // Habit scheduled to start next week -> 0/0, not complete
   const futureHabit: Habit = { ...mwfHabit, id: 'h-3', startDay: mon + 7 };
-  const futureWeek = StreakCalculator.calculateWeeklyProgress(futureHabit, [], wed);
+  const futureWeek = calculateWeeklyProgress(futureHabit, [], wed);
   assert.equal(futureWeek.completedDays, 0);
   assert.equal(futureWeek.scheduledDays, 0);
   assert.equal(futureWeek.isComplete, false);
 });
 
-test('StreakCalculator milestone helpers classify 7, 30, and 100 day streaks cleanly', () => {
-  assert.equal(StreakCalculator.getMilestone(0), null);
-  assert.equal(StreakCalculator.getMilestone(6), null);
-  assert.equal(StreakCalculator.getMilestone(7), 7);
-  assert.equal(StreakCalculator.getMilestone(29), 7);
-  assert.equal(StreakCalculator.getMilestone(30), 30);
-  assert.equal(StreakCalculator.getMilestone(99), 30);
-  assert.equal(StreakCalculator.getMilestone(100), 100);
-  assert.equal(StreakCalculator.getMilestone(145), 100);
+test('Streak milestone helpers classify 7, 30, and 100 day streaks cleanly', () => {
+  assert.equal(getStreakMilestone(0), null);
+  assert.equal(getStreakMilestone(6), null);
+  assert.equal(getStreakMilestone(7), 7);
+  assert.equal(getStreakMilestone(29), 7);
+  assert.equal(getStreakMilestone(30), 30);
+  assert.equal(getStreakMilestone(99), 30);
+  assert.equal(getStreakMilestone(100), 100);
+  assert.equal(getStreakMilestone(145), 100);
 
-  assert.equal(StreakCalculator.isExactMilestone(6), false);
-  assert.equal(StreakCalculator.isExactMilestone(7), true);
-  assert.equal(StreakCalculator.isExactMilestone(8), false);
-  assert.equal(StreakCalculator.isExactMilestone(30), true);
-  assert.equal(StreakCalculator.isExactMilestone(100), true);
+  assert.equal(isExactStreakMilestone(6), false);
+  assert.equal(isExactStreakMilestone(7), true);
+  assert.equal(isExactStreakMilestone(8), false);
+  assert.equal(isExactStreakMilestone(30), true);
+  assert.equal(isExactStreakMilestone(100), true);
 });
 
 test('StreakCalculator.summarizeHabitsForPeriod computes done/missed counts and sorts active habits by completion rate', () => {
@@ -288,7 +335,7 @@ test('StreakCalculator.summarizeHabitsForPeriod computes done/missed counts and 
     { habitId: 'h-3', dayIndex: start + 3, done: true, updatedAt: 1 },
   ];
 
-  const rows = StreakCalculator.summarizeHabitsForPeriod([h1, h2, h3], checkins, 30, today);
+  const rows = summarizeHabitsForPeriod([h1, h2, h3], checkins, 30, today);
   assert.deepEqual(
     rows.map((r) => r.habit.id),
     ['h-2', 'h-1', 'h-3']
@@ -300,10 +347,10 @@ test('StreakCalculator.summarizeHabitsForPeriod computes done/missed counts and 
   assert.equal(rows[2].habit.archivedAt, 500);
 });
 
-test('TaskAnalytics aggregates weekly completed tasks accurately and handles empty/out-of-range inputs', () => {
+test('weeklyCompletedTaskCounts aggregates weekly completed tasks accurately and handles empty/out-of-range inputs', () => {
   const today = CivilCalendar.fromLocalDate(2026, 11, 20); // Friday
-  assert.deepEqual(TaskAnalytics.weeklyCompletedCounts([], today, 0), []);
-  assert.deepEqual(TaskAnalytics.weeklyCompletedCounts([], today, -2), []);
+  assert.deepEqual(weeklyCompletedTaskCounts([], today, 0), []);
+  assert.deepEqual(weeklyCompletedTaskCounts([], today, -2), []);
 
   const lastWeekDay = CivilCalendar.fromLocalDate(2026, 11, 11);
   const tsThisWeek = new Date(2026, 10, 17, 10, 0, 0).getTime(); // Tue Nov 17
@@ -404,7 +451,7 @@ test('TaskAnalytics aggregates weekly completed tasks accurately and handles emp
     },
   ];
 
-  const buckets = TaskAnalytics.weeklyCompletedCounts(tasks, today, 3);
+  const buckets = weeklyCompletedTaskCounts(tasks, today, 3);
   assert.equal(buckets.length, 3);
   assert.equal(buckets[0].count, 0); // 2 weeks ago
   assert.equal(buckets[1].count, 1); // last week
@@ -476,7 +523,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
     },
   ];
 
-  const scheduled = TodayBoard.getScheduledHabits(habits, today);
+  const scheduled = getScheduledHabits(habits, today);
   assert.deepEqual(
     scheduled.map((h) => h.id),
     ['h-1', 'h-3']
@@ -615,7 +662,7 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
     },
   ];
 
-  const partition = TodayBoard.getTodayAndOverdueTasks(tasks, today);
+  const partition = getTodayAndOverdueTasks(tasks, today);
   assert.deepEqual(
     partition.overdue.map((t) => t.id),
     ['t-02', 't-06']
@@ -625,79 +672,79 @@ test('TodayBoard filters scheduled habits and sorts overdue/today tasks cleanly'
     ['t-01', 't-03']
   );
   assert.deepEqual(
-    TodayBoard.getNoDateTasks(tasks).map((t) => t.id),
+    getNoDateTasks(tasks).map((t) => t.id),
     ['t-04']
   );
-  assert.equal(TodayBoard.suggestNextOccurrenceDueDay(tasks[1], today), null);
-  assert.equal(TodayBoard.suggestNextOccurrenceDueDay(tasks[3], today), today + 1);
-  assert.equal(TodayBoard.suggestNextOccurrenceDueDay(tasks[5], today), today + 1);
-  assert.equal(TodayBoard.suggestNextOccurrenceDueDay(tasks[0], today), today + 3);
+  assert.equal(suggestNextOccurrenceDueDay(tasks[1], today), null);
+  assert.equal(suggestNextOccurrenceDueDay(tasks[3], today), today + 1);
+  assert.equal(suggestNextOccurrenceDueDay(tasks[5], today), today + 1);
+  assert.equal(suggestNextOccurrenceDueDay(tasks[0], today), today + 3);
 
   // Filter modes + search query across title & notes + deleted exclusion
   assert.deepEqual(
-    TodayBoard.filterTasks(tasks, today, 'all').map((t) => t.id),
+    filterTasks(tasks, today, 'all').map((t) => t.id),
     ['t-02', 't-06', 't-01', 't-03', 't-05', 't-04']
   );
   assert.deepEqual(
-    TodayBoard.filterTasks(tasks, today, 'today').map((t) => t.id),
+    filterTasks(tasks, today, 'today').map((t) => t.id),
     ['t-01', 't-03']
   );
   assert.deepEqual(
-    TodayBoard.filterTasks(tasks, today, 'overdue').map((t) => t.id),
+    filterTasks(tasks, today, 'overdue').map((t) => t.id),
     ['t-02', 't-06']
   );
   assert.deepEqual(
-    TodayBoard.filterTasks(tasks, today, 'nodate').map((t) => t.id),
+    filterTasks(tasks, today, 'nodate').map((t) => t.id),
     ['t-04']
   );
   assert.deepEqual(
-    TodayBoard.filterTasks(tasks, today, 'completed').map((t) => t.id),
+    filterTasks(tasks, today, 'completed').map((t) => t.id),
     ['t-07']
   );
   assert.deepEqual(
-    TodayBoard.filterTasks(tasks, today, 'not_done').map((t) => t.id),
+    filterTasks(tasks, today, 'not_done').map((t) => t.id),
     ['t-09']
   );
   assert.deepEqual(
-    TodayBoard.filterTasks(tasks, today, 'archived').map((t) => t.id),
+    filterTasks(tasks, today, 'archived').map((t) => t.id),
     ['t-10']
   );
   assert.deepEqual(
-    TodayBoard.filterTasks(tasks, today, 'all', '  DENTIST  ').map((t) => t.id),
+    filterTasks(tasks, today, 'all', '  DENTIST  ').map((t) => t.id),
     ['t-01', 't-05']
   );
   assert.deepEqual(
-    TodayBoard.filterTasks(tasks, today, 'today', 'receipt').map((t) => t.id),
+    filterTasks(tasks, today, 'today', 'receipt').map((t) => t.id),
     ['t-01']
   );
 
   // TaskSortMode options (due_asc, due_desc, newest, title)
   assert.deepEqual(
-    TodayBoard.filterTasks(tasks, today, 'all', '', 'due_asc').map((t) => t.id),
+    filterTasks(tasks, today, 'all', '', 'due_asc').map((t) => t.id),
     ['t-02', 't-06', 't-01', 't-03', 't-05', 't-04']
   );
   assert.deepEqual(
-    TodayBoard.filterTasks(tasks, today, 'all', '', 'due_desc').map((t) => t.id),
+    filterTasks(tasks, today, 'all', '', 'due_desc').map((t) => t.id),
     ['t-05', 't-01', 't-03', 't-06', 't-02', 't-04']
   );
   assert.deepEqual(
-    TodayBoard.filterTasks(tasks, today, 'all', '', 'newest').map((t) => t.id),
+    filterTasks(tasks, today, 'all', '', 'newest').map((t) => t.id),
     ['t-06', 't-05', 't-04', 't-03', 't-02', 't-01']
   );
   assert.deepEqual(
-    TodayBoard.filterTasks(tasks, today, 'all', '', 'title').map((t) => t.title),
+    filterTasks(tasks, today, 'all', '', 'title').map((t) => t.title),
     ['Future', 'No date', 'Overdue newer', 'Overdue older', 'Today A', 'Today B']
   );
 });
 
 test('Helpers bytesEqual and withRetry handle retries, NonRetryableError, and byte comparisons', async () => {
-  assert.equal(Helpers.bytesEqual(new Uint8Array([]), new Uint8Array([])), true);
-  assert.equal(Helpers.bytesEqual(new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 3])), true);
-  assert.equal(Helpers.bytesEqual(new Uint8Array([1, 2, 3]), new Uint8Array([1, 9, 3])), false);
-  assert.equal(Helpers.bytesEqual(new Uint8Array([1, 2]), new Uint8Array([1, 2, 3])), false);
+  assert.equal(bytesEqual(new Uint8Array([]), new Uint8Array([])), true);
+  assert.equal(bytesEqual(new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 3])), true);
+  assert.equal(bytesEqual(new Uint8Array([1, 2, 3]), new Uint8Array([1, 9, 3])), false);
+  assert.equal(bytesEqual(new Uint8Array([1, 2]), new Uint8Array([1, 2, 3])), false);
 
   let attempts = 0;
-  const result = await Helpers.withRetry(
+  const result = await withRetry(
     () => {
       attempts += 1;
       if (attempts < 3) return Promise.reject(new Error('transient'));
@@ -712,7 +759,7 @@ test('Helpers bytesEqual and withRetry handle retries, NonRetryableError, and by
   let nonRetryAttempts = 0;
   await assert.rejects(
     () =>
-      Helpers.withRetry(
+      withRetry(
         () => {
           nonRetryAttempts += 1;
           return Promise.reject(new NonRetryableError('fatal'));
@@ -727,7 +774,7 @@ test('Helpers bytesEqual and withRetry handle retries, NonRetryableError, and by
   let exhaustedAttempts = 0;
   await assert.rejects(
     () =>
-      Helpers.withRetry(
+      withRetry(
         () => {
           exhaustedAttempts += 1;
           return Promise.reject(new Error('still failing'));
@@ -767,7 +814,7 @@ test('CivilCalendar supports IANA timezones, addMonths clamping, and validation'
   assert.equal(CivilCalendar.isValidTimeZone('Invalid/Nowhere_Zone'), false);
 });
 
-test('DateRangeResolver resolves all 17 presets and DayCellClassifier assigns severity tones', () => {
+test('resolveDateRange resolves all 17 presets and classifyDayCellTone assigns severity tones', () => {
   assert.equal(DATE_RANGE_PRESETS.length, 17);
 
   // Reference: Wednesday 2024-03-20 (leap year)
@@ -775,78 +822,66 @@ test('DateRangeResolver resolves all 17 presets and DayCellClassifier assigns se
   const monWeek = CivilCalendar.fromLocalDate(2024, 3, 18);
 
   assert.deepEqual(
-    [
-      DateRangeResolver.resolve('today', mar20).startDay,
-      DateRangeResolver.resolve('today', mar20).endDay,
-    ],
+    [resolveDateRange('today', mar20).startDay, resolveDateRange('today', mar20).endDay],
     [mar20, mar20]
   );
   assert.deepEqual(
-    [
-      DateRangeResolver.resolve('yesterday', mar20).startDay,
-      DateRangeResolver.resolve('yesterday', mar20).endDay,
-    ],
+    [resolveDateRange('yesterday', mar20).startDay, resolveDateRange('yesterday', mar20).endDay],
     [mar20 - 1, mar20 - 1]
   );
   assert.deepEqual(
-    [
-      DateRangeResolver.resolve('this_week', mar20).startDay,
-      DateRangeResolver.resolve('this_week', mar20).endDay,
-    ],
+    [resolveDateRange('this_week', mar20).startDay, resolveDateRange('this_week', mar20).endDay],
     [monWeek, mar20]
   );
   assert.deepEqual(
-    [
-      DateRangeResolver.resolve('prev_week', mar20).startDay,
-      DateRangeResolver.resolve('prev_week', mar20).endDay,
-    ],
+    [resolveDateRange('prev_week', mar20).startDay, resolveDateRange('prev_week', mar20).endDay],
     [monWeek - 7, monWeek - 1]
   );
-  assert.equal(DateRangeResolver.resolve('last_7', mar20).startDay, mar20 - 6);
+  assert.equal(resolveDateRange('last_7', mar20).startDay, mar20 - 6);
   assert.equal(
-    DateRangeResolver.resolve('this_month', mar20).startDay,
+    resolveDateRange('this_month', mar20).startDay,
     CivilCalendar.fromLocalDate(2024, 3, 1)
   );
 
   // Previous month in leap year Feb 2024 (1..29) and Jan -> Dec previous year
-  const prevFeb = DateRangeResolver.resolve('prev_month', mar20);
+  const prevFeb = resolveDateRange('prev_month', mar20);
   assert.equal(prevFeb.startDay, CivilCalendar.fromLocalDate(2024, 2, 1));
   assert.equal(prevFeb.endDay, CivilCalendar.fromLocalDate(2024, 2, 29));
 
   const jan10 = CivilCalendar.fromLocalDate(2026, 1, 10);
-  const prevDec = DateRangeResolver.resolve('prev_month', jan10);
+  const prevDec = resolveDateRange('prev_month', jan10);
   assert.equal(prevDec.startDay, CivilCalendar.fromLocalDate(2025, 12, 1));
   assert.equal(prevDec.endDay, CivilCalendar.fromLocalDate(2025, 12, 31));
 
-  assert.equal(DateRangeResolver.resolve('last_30', mar20).startDay, mar20 - 29);
+  assert.equal(resolveDateRange('last_30', mar20).startDay, mar20 - 29);
   assert.equal(
-    DateRangeResolver.resolve('3_months', mar20).startDay,
+    resolveDateRange('3_months', mar20).startDay,
     CivilCalendar.fromLocalDate(2023, 12, 20)
   );
-  assert.equal(DateRangeResolver.resolve('last_90', mar20).startDay, mar20 - 89);
+  assert.equal(resolveDateRange('last_90', mar20).startDay, mar20 - 89);
   assert.equal(
-    DateRangeResolver.resolve('6_months', mar20).startDay,
+    resolveDateRange('6_months', mar20).startDay,
     CivilCalendar.fromLocalDate(2023, 9, 20)
   );
-  assert.equal(DateRangeResolver.resolve('last_180', mar20).startDay, mar20 - 179);
+  assert.equal(resolveDateRange('last_180', mar20).startDay, mar20 - 179);
   assert.equal(
-    DateRangeResolver.resolve('this_year', mar20).startDay,
+    resolveDateRange('this_year', mar20).startDay,
     CivilCalendar.fromLocalDate(2024, 1, 1)
   );
 
-  const prevYr = DateRangeResolver.resolve('prev_year', mar20);
+  const prevYr = resolveDateRange('prev_year', mar20);
   assert.equal(prevYr.startDay, CivilCalendar.fromLocalDate(2023, 1, 1));
   assert.equal(prevYr.endDay, CivilCalendar.fromLocalDate(2023, 12, 31));
-  assert.equal(DateRangeResolver.resolve('last_365', mar20).startDay, mar20 - 364);
+  assert.equal(resolveDateRange('last_365', mar20).startDay, mar20 - 364);
 
-  const customSwapped = DateRangeResolver.resolve('custom', mar20, {
+  const customSwapped = resolveDateRange('custom', mar20, {
     customStartDay: mar20,
     customEndDay: mar20 - 10,
   });
   assert.equal(customSwapped.startDay, mar20 - 10);
   assert.equal(customSwapped.endDay, mar20);
 
-  const allTime = DateRangeResolver.resolve('all_time', mar20, {
+  const allTime = resolveDateRange('all_time', mar20, {
     snapshot: {
       habits: [
         {
@@ -870,14 +905,14 @@ test('DateRangeResolver resolves all 17 presets and DayCellClassifier assigns se
   assert.equal(allTime.endDay, mar20);
 
   // DayCellClassifier severity tones
-  assert.equal(DayCellClassifier.classify(mar20 + 1, mar20, 2, 0), 'future');
-  assert.equal(DayCellClassifier.classify(mar20 - 1, mar20, 0, 0), 'unscheduled');
-  assert.equal(DayCellClassifier.classify(mar20, mar20, 3, 3), 'complete');
-  assert.equal(DayCellClassifier.classify(mar20, mar20, 3, 0), 'today-open');
-  assert.equal(DayCellClassifier.classify(mar20 - 1, mar20, 3, 0), 'missed-all');
-  assert.equal(DayCellClassifier.classify(mar20 - 1, mar20, 4, 1), 'missed-heavy'); // 25%
-  assert.equal(DayCellClassifier.classify(mar20 - 1, mar20, 4, 2), 'missed-moderate'); // 50%
-  assert.equal(DayCellClassifier.classify(mar20 - 1, mar20, 4, 3), 'missed-slight'); // 75%
+  assert.equal(classifyDayCellTone(mar20 + 1, mar20, 2, 0), 'future');
+  assert.equal(classifyDayCellTone(mar20 - 1, mar20, 0, 0), 'unscheduled');
+  assert.equal(classifyDayCellTone(mar20, mar20, 3, 3), 'complete');
+  assert.equal(classifyDayCellTone(mar20, mar20, 3, 0), 'today-open');
+  assert.equal(classifyDayCellTone(mar20 - 1, mar20, 3, 0), 'missed-all');
+  assert.equal(classifyDayCellTone(mar20 - 1, mar20, 4, 1), 'missed-heavy'); // 25%
+  assert.equal(classifyDayCellTone(mar20 - 1, mar20, 4, 2), 'missed-moderate'); // 50%
+  assert.equal(classifyDayCellTone(mar20 - 1, mar20, 4, 3), 'missed-slight'); // 75%
 });
 
 test('TaskAnalytics range helpers count and bucket tasks across weekly, monthly, and multi-year spans', () => {
@@ -951,13 +986,13 @@ test('TaskAnalytics range helpers count and bucket tasks across weekly, monthly,
     },
   ];
 
-  assert.equal(TaskAnalytics.countCompletedInRange(tasks, start, end, 'UTC'), 2);
-  const monthly = TaskAnalytics.rangeCompletedBuckets(tasks, start, end, 12, 'UTC');
+  assert.equal(countCompletedTasksInRange(tasks, start, end, 'UTC'), 2);
+  const monthly = computeRangeCompletedTaskBuckets(tasks, start, end, 12, 'UTC');
   assert.equal(monthly.length, 6);
   assert.equal(monthly[0].count, 1);
   assert.equal(monthly[5].count, 1);
 
-  const wide = TaskAnalytics.rangeCompletedBuckets(
+  const wide = computeRangeCompletedTaskBuckets(
     tasks,
     CivilCalendar.fromLocalDate(2024, 1, 1),
     CivilCalendar.fromLocalDate(2026, 12, 31),
@@ -989,7 +1024,7 @@ test('HabitAppearance normalizes hex, extracts Unicode emojis, computes contrast
   assert.equal(HabitAppearance.getContrastTextColor('#3B82F6'), '#FFFFFF');
 
   const day = CivilCalendar.fromLocalDate(2026, 11, 20);
-  const packed = SnapshotCodec.pack({
+  const packed = packSnapshot({
     habits: [
       {
         id: 'h-1',
@@ -1032,7 +1067,7 @@ test('HabitAppearance normalizes hex, extracts Unicode emojis, computes contrast
     notes: [],
     tasks: [],
   });
-  const unpacked = SnapshotCodec.unpack(packed);
+  const unpacked = unpackSnapshot(packed);
   assert.equal(unpacked.habits[0].color, '#FF5733');
   assert.deepEqual(unpacked.habits[0].badge, { kind: 'icon', id: 'dumbbell' });
   assert.equal(unpacked.habits[1].color, '#06B6D4');
@@ -1163,7 +1198,7 @@ test('TaskAnalytics summarizes outcomes (excluding Archived from rate), on-time 
     },
   ];
 
-  const summary = TaskAnalytics.summarizeRange(tasks, day1, day3, 'UTC');
+  const summary = summarizeTaskRange(tasks, day1, day3, 'UTC');
   assert.equal(summary.doneCount, 3);
   assert.equal(summary.notDoneCount, 1);
   assert.equal(summary.archivedCount, 1);
@@ -1178,13 +1213,13 @@ test('TaskAnalytics summarizes outcomes (excluding Archived from rate), on-time 
   assert.equal(summary.goalsOpenCount, 1);
   assert.equal(summary.repeatableDoneCount, 2);
 
-  const buckets = TaskAnalytics.rangeOutcomeBuckets(tasks, day1, day3, 12, 'UTC');
+  const buckets = computeTaskOutcomeBuckets(tasks, day1, day3, 12, 'UTC');
   assert.equal(buckets.length, 1);
   assert.equal(buckets[0].doneCount, 3);
   assert.equal(buckets[0].notDoneCount, 1);
   assert.equal(buckets[0].archivedCount, 1);
 
-  const day2Breakdown = TaskAnalytics.tasksForDay(tasks, day2, 'UTC');
+  const day2Breakdown = getTasksForDay(tasks, day2, 'UTC');
   assert.deepEqual(
     day2Breakdown.done.map((t) => t.id),
     ['t-2', 't-3']
@@ -1202,7 +1237,7 @@ test('TaskAnalytics summarizes outcomes (excluding Archived from rate), on-time 
     ['t-7']
   );
 
-  const day3Breakdown = TaskAnalytics.tasksForDay(tasks, day3, 'UTC');
+  const day3Breakdown = getTasksForDay(tasks, day3, 'UTC');
   assert.deepEqual(
     day3Breakdown.archived.map((t) => t.id),
     ['t-5']
@@ -1241,7 +1276,7 @@ test('ChartsAnalytics computes adaptive habit trend buckets and weekday stats fo
   ];
 
   // Daily buckets when range <= maxBuckets
-  const daily = ChartsAnalytics.habitTrendBuckets(habits, checkins, mon1, sun2, 14);
+  const daily = computeHabitTrendBuckets(habits, checkins, mon1, sun2, 14);
   assert.equal(daily.length, 14);
   assert.equal(daily[0].rate, null); // mon1 is before habit.startDay
   assert.equal(daily[1].rate, null); // tue1 is off-schedule
@@ -1249,7 +1284,7 @@ test('ChartsAnalytics computes adaptive habit trend buckets and weekday stats fo
   assert.equal(daily[4].rate, 0); // Fri1 missed
 
   // Weekly buckets when maxBuckets = 5 (< 14 days, >= 2 weeks)
-  const weekly = ChartsAnalytics.habitTrendBuckets(habits, checkins, mon1, sun2, 5);
+  const weekly = computeHabitTrendBuckets(habits, checkins, mon1, sun2, 5);
   assert.equal(weekly.length, 2);
   assert.equal(weekly[0].doneCount, 1);
   assert.equal(weekly[0].scheduledCount, 2);
@@ -1261,11 +1296,11 @@ test('ChartsAnalytics computes adaptive habit trend buckets and weekday stats fo
   // Monthly buckets for 4-month span with maxBuckets = 6
   const jan1 = CivilCalendar.fromLocalDate(2026, 1, 1);
   const apr30 = CivilCalendar.fromLocalDate(2026, 4, 30);
-  const monthly = ChartsAnalytics.habitTrendBuckets(habits, checkins, jan1, apr30, 6);
+  const monthly = computeHabitTrendBuckets(habits, checkins, jan1, apr30, 6);
   assert.equal(monthly.length, 4);
 
   // Weekday habit stats across mon1..sun2
-  const wHabits = ChartsAnalytics.weekdayHabitStats(habits, checkins, mon1, sun2);
+  const wHabits = computeWeekdayHabitStats(habits, checkins, mon1, sun2);
   assert.equal(wHabits.length, 7);
   assert.equal(wHabits[0].scheduledCount, 1); // Mon week2 only
   assert.equal(wHabits[0].rate, 1);
@@ -1330,7 +1365,7 @@ test('ChartsAnalytics computes adaptive habit trend buckets and weekday stats fo
       updatedAt: 1,
     },
   ];
-  const wTasks = ChartsAnalytics.weekdayTaskStats(tasks, mon1, sun2, 'UTC');
+  const wTasks = computeWeekdayTaskStats(tasks, mon1, sun2, 'UTC');
   assert.equal(wTasks[0].doneCount, 1);
   assert.equal(wTasks[0].notDoneCount, 1);
   assert.equal(wTasks[0].rate, 0.5);
@@ -1338,7 +1373,7 @@ test('ChartsAnalytics computes adaptive habit trend buckets and weekday stats fo
   assert.equal(wTasks[1].rate, null);
 });
 
-test('Flexible weekly target habits work across TodayBoard, StreakCalculator, DayStats, and ChartsAnalytics', () => {
+test('Flexible weekly target habits work across today-board, streaks, period-stats, and charts-analytics', () => {
   // Week 1 starts Monday 2026-11-02; Habit starts Saturday of Week 0 (2026-10-31)
   const w1Mon = CivilCalendar.fromLocalDate(2026, 11, 2);
   const w0Sat = w1Mon - 2; // 2 remaining days in Week 0 (Sat, Sun)
@@ -1373,9 +1408,9 @@ test('Flexible weekly target habits work across TodayBoard, StreakCalculator, Da
     { habitId: 'h-10', dayIndex: w3Mon + 2, done: true, updatedAt: 1 },
   ];
 
-  // 1. StreakCalculator: Week 0 + Week 1 -> longest streak 2w; Week 2 failed; Week 3 pending on Fri -> currentStreak 0w
+  // 1. calculateHabitStreaks: Week 0 + Week 1 -> longest streak 2w; Week 2 failed; Week 3 pending on Fri -> currentStreak 0w
   const w3Fri = w3Mon + 4;
-  const mPending = StreakCalculator.calculate(flexHabit, checkins, w0Sat, w3Fri, true);
+  const mPending = calculateHabitStreaks(flexHabit, checkins, w0Sat, w3Fri, true);
   assert.equal(mPending.streakUnit, 'weeks');
   assert.equal(mPending.longestStreak, 2);
   assert.equal(mPending.currentStreak, 0);
@@ -1386,25 +1421,13 @@ test('Flexible weekly target habits work across TodayBoard, StreakCalculator, Da
     { habitId: 'h-10', dayIndex: w2Mon + 2, done: true, updatedAt: 2 },
     { habitId: 'h-10', dayIndex: w2Mon + 4, done: true, updatedAt: 2 },
   ];
-  const preservedStreak = StreakCalculator.calculate(
-    flexHabit,
-    w3ThuBeforeComplete,
-    w0Sat,
-    w3Fri,
-    true
-  );
+  const preservedStreak = calculateHabitStreaks(flexHabit, w3ThuBeforeComplete, w0Sat, w3Fri, true);
   assert.equal(preservedStreak.currentStreak, 3); // W0, W1, W2 (W3 still pending)
   assert.equal(preservedStreak.longestStreak, 3);
 
   // If evaluating on Sunday with only 2/3 done and Sun not done yet + allowPending=true -> no remaining future days after Sun -> broken!
   const w3Sun = w3Mon + 6;
-  const brokenOnSun = StreakCalculator.calculate(
-    flexHabit,
-    w3ThuBeforeComplete,
-    w0Sat,
-    w3Sun,
-    true
-  );
+  const brokenOnSun = calculateHabitStreaks(flexHabit, w3ThuBeforeComplete, w0Sat, w3Sun, true);
   assert.equal(brokenOnSun.currentStreak, 0);
 
   // Complete W3 on Fri -> currentStreak becomes 4w immediately!
@@ -1412,47 +1435,47 @@ test('Flexible weekly target habits work across TodayBoard, StreakCalculator, Da
     ...w3ThuBeforeComplete,
     { habitId: 'h-10', dayIndex: w3Fri, done: true, updatedAt: 3 },
   ];
-  const active4w = StreakCalculator.calculate(flexHabit, withW3Done, w0Sat, w3Fri, true);
+  const active4w = calculateHabitStreaks(flexHabit, withW3Done, w0Sat, w3Fri, true);
   assert.equal(active4w.currentStreak, 4);
   assert.equal(active4w.longestStreak, 4);
 
   // 2. Over-achievement capping in completionRate:
   // Full Week 1 (4 done vs target 3 -> capped at 3/3) + Full Week 2 (1 done vs target 3 -> 1/3) = 4/6
   const w2Sun = w2Mon + 6;
-  const rateMetrics = StreakCalculator.calculate(flexHabit, checkins, w1Mon, w2Sun, false);
+  const rateMetrics = calculateHabitStreaks(flexHabit, checkins, w1Mon, w2Sun, false);
   assert.equal(rateMetrics.scheduledDays, 6);
   assert.equal(rateMetrics.completedScheduledDays, 4);
   assert.ok(Math.abs(rateMetrics.completionRate - 4 / 6) < 1e-9);
 
   // 3. calculateWeeklyProgress on Week 0 Sat-Sun (target clamped to 2)
-  const wk0Prog = StreakCalculator.calculateWeeklyProgress(flexHabit, checkins, w0Sat + 1);
+  const wk0Prog = calculateWeeklyProgress(flexHabit, checkins, w0Sat + 1);
   assert.equal(wk0Prog.scheduledDays, 2);
   assert.equal(wk0Prog.completedDays, 2);
   assert.equal(wk0Prog.isComplete, true);
 
-  // 4. TodayBoard scheduling & deadline hints
+  // 4. Today board scheduling & deadline hints
   // Week 1 Wed (w1Mon + 2): 3rd check-in happened on Wed -> MUST still stay visible on Wed (checked today!)
-  assert.equal(TodayBoard.getScheduledHabits([flexHabit], w1Mon + 2, checkins).length, 1);
+  assert.equal(getScheduledHabits([flexHabit], w1Mon + 2, checkins).length, 1);
   // Week 1 Thu (w1Mon + 3): target 3/3 was already closed Mon-Wed & Thu is unchecked -> hidden from Today!
-  assert.equal(TodayBoard.getScheduledHabits([flexHabit], w1Mon + 3, checkins).length, 0);
+  assert.equal(getScheduledHabits([flexHabit], w1Mon + 3, checkins).length, 0);
   // Week 2 Sat (w2Mon + 5): only 1/3 done in Mon, 2 days left (Sat & Sun) for 2 remaining -> visible & mustDoToday = true!
-  assert.equal(TodayBoard.getScheduledHabits([flexHabit], w2Mon + 5, checkins).length, 1);
-  const satStatus = TodayBoard.getFlexibleWeekStatus(flexHabit, checkins, w2Mon + 5);
+  assert.equal(getScheduledHabits([flexHabit], w2Mon + 5, checkins).length, 1);
+  const satStatus = getFlexibleWeekStatus(flexHabit, checkins, w2Mon + 5);
   assert.ok(satStatus);
   assert.equal(satStatus.remainingDays, 2);
   assert.equal(satStatus.remainingNeeded, 2);
   assert.equal(satStatus.mustDoToday, true);
 
-  // 5. getPeriodDayStats & ChartsAnalytics:
+  // 5. computePeriodDayStats & computeHabitTrendBuckets:
   // In Week 2 (Mon done, Tue-Fri rest, Sat-Sun shortfall 2), Tue-Fri have scheduled=0, Mon=1/1, Sat & Sun=0/1!
-  const w2Stats = StreakCalculator.getPeriodDayStats([flexHabit], checkins, w2Mon, w2Sun, w2Sun);
+  const w2Stats = computePeriodDayStats([flexHabit], checkins, w2Mon, w2Sun, w2Sun);
   assert.deepEqual(w2Stats.get(w2Mon), { scheduled: 1, done: 1 });
   assert.equal(w2Stats.get(w2Mon + 1), undefined); // Tue rest
   assert.equal(w2Stats.get(w2Mon + 4), undefined); // Fri rest
   assert.deepEqual(w2Stats.get(w2Mon + 5), { scheduled: 1, done: 0 }); // Sat deficit
   assert.deepEqual(w2Stats.get(w2Mon + 6), { scheduled: 1, done: 0 }); // Sun deficit
 
-  const trend = ChartsAnalytics.habitTrendBuckets([flexHabit], checkins, w1Mon, w2Sun, 5);
+  const trend = computeHabitTrendBuckets([flexHabit], checkins, w1Mon, w2Sun, 5);
   assert.equal(trend.length, 2);
   assert.equal(trend[0].doneCount, 3);
   assert.equal(trend[0].scheduledCount, 3);
@@ -1507,48 +1530,42 @@ test('Flexible weekly habits with selected weekdays restrict TodayBoard & defici
   ];
 
   // 1. Week 0 weekly progress clamped to 2 eligible days
-  const wk0 = StreakCalculator.calculateWeeklyProgress(weekdayFlexHabit, checkins, w0Fri);
+  const wk0 = calculateWeeklyProgress(weekdayFlexHabit, checkins, w0Fri);
   assert.equal(wk0.scheduledDays, 2);
   assert.equal(wk0.completedDays, 2);
   assert.equal(wk0.isComplete, true);
 
-  // 2. TodayBoard on Week 1:
+  // 2. Today board on Week 1:
   // On Thu (Mon + Sat = 2/3 done in week, Thu & Fri = 2 eligible days remaining for 1 needed) -> mustDoToday = false
-  const thuStatus = TodayBoard.getFlexibleWeekStatus(weekdayFlexHabit, checkins, w1Thu);
+  const thuStatus = getFlexibleWeekStatus(weekdayFlexHabit, checkins, w1Thu);
   assert.ok(thuStatus);
   assert.equal(thuStatus.isEligibleDay, true);
   assert.equal(thuStatus.doneInWeek, 2);
   assert.equal(thuStatus.remainingDays, 2);
   assert.equal(thuStatus.remainingNeeded, 1);
   assert.equal(thuStatus.mustDoToday, false);
-  assert.equal(TodayBoard.getScheduledHabits([weekdayFlexHabit], w1Thu, checkins).length, 1);
+  assert.equal(getScheduledHabits([weekdayFlexHabit], w1Thu, checkins).length, 1);
 
   // On Fri (still 2/3 done, only Fri left -> mustDoToday = true!)
-  const friStatus = TodayBoard.getFlexibleWeekStatus(weekdayFlexHabit, checkins, w1Fri);
+  const friStatus = getFlexibleWeekStatus(weekdayFlexHabit, checkins, w1Fri);
   assert.ok(friStatus);
   assert.equal(friStatus.remainingDays, 1);
   assert.equal(friStatus.remainingNeeded, 1);
   assert.equal(friStatus.mustDoToday, true);
 
   // On Sun (off-schedule and unchecked): hidden from Today & isEligibleDay = false
-  const sunStatus = TodayBoard.getFlexibleWeekStatus(weekdayFlexHabit, checkins, w1Sun);
+  const sunStatus = getFlexibleWeekStatus(weekdayFlexHabit, checkins, w1Sun);
   assert.ok(sunStatus);
   assert.equal(sunStatus.isEligibleDay, false);
   assert.equal(sunStatus.doneInWeek, 2);
   assert.equal(sunStatus.mustDoToday, false);
-  assert.equal(TodayBoard.getScheduledHabits([weekdayFlexHabit], w1Sun, checkins).length, 0);
+  assert.equal(getScheduledHabits([weekdayFlexHabit], w1Sun, checkins).length, 0);
 
   // On Sat (off-schedule, checked via History): visible as done-today
-  assert.equal(TodayBoard.getScheduledHabits([weekdayFlexHabit], w1Sat, checkins).length, 1);
+  assert.equal(getScheduledHabits([weekdayFlexHabit], w1Sat, checkins).length, 1);
 
   // 3. Period day stats for Week 1: Mon & Sat counted done, 1 remaining miss assigned to Fri; unchecked Sun gets none
-  const w1Stats = StreakCalculator.getPeriodDayStats(
-    [weekdayFlexHabit],
-    checkins,
-    w1Mon,
-    w1Sun,
-    w1Sun
-  );
+  const w1Stats = computePeriodDayStats([weekdayFlexHabit], checkins, w1Mon, w1Sun, w1Sun);
   assert.deepEqual(w1Stats.get(w1Mon), { scheduled: 1, done: 1 });
   assert.equal(w1Stats.get(w1Tue), undefined);
   assert.equal(w1Stats.get(w1Thu), undefined);
@@ -1557,20 +1574,15 @@ test('Flexible weekly habits with selected weekdays restrict TodayBoard & defici
   assert.equal(w1Stats.get(w1Sun), undefined); // Off-schedule unchecked Sunday not scheduled/counted
 
   // 4. Weekday Rhythm chart: Sat reflects completion (1/1 = 100%), Sun has rate === null
-  const weekdayStats = ChartsAnalytics.weekdayHabitStats(
-    [weekdayFlexHabit],
-    checkins,
-    w1Mon,
-    w1Sun
-  );
+  const weekdayStats = computeWeekdayHabitStats([weekdayFlexHabit], checkins, w1Mon, w1Sun);
   assert.equal(weekdayStats[5].scheduledCount, 1);
   assert.equal(weekdayStats[5].doneCount, 1);
   assert.equal(weekdayStats[5].rate, 1);
   assert.equal(weekdayStats[6].scheduledCount, 0);
   assert.equal(weekdayStats[6].rate, null);
 
-  // 5. StreakCalculator: Week 0 passed (1w), Week 1 has 2/3 (Mon + Sat)
-  const w1Metrics = StreakCalculator.calculate(weekdayFlexHabit, checkins, w0Thu, w1Sun, false);
+  // 5. calculateHabitStreaks: Week 0 passed (1w), Week 1 has 2/3 (Mon + Sat)
+  const w1Metrics = calculateHabitStreaks(weekdayFlexHabit, checkins, w0Thu, w1Sun, false);
   assert.equal(w1Metrics.longestStreak, 1);
   assert.equal(w1Metrics.currentStreak, 0);
   assert.equal(w1Metrics.scheduledDays, 5); // 2 in W0 + 3 in W1
@@ -1581,13 +1593,7 @@ test('Flexible weekly habits with selected weekdays restrict TodayBoard & defici
     ...checkins,
     { habitId: 'h-21', dayIndex: w1Sun, done: true, updatedAt: 2 },
   ];
-  const w1Rescued = StreakCalculator.calculate(
-    weekdayFlexHabit,
-    rescuedW1Checkins,
-    w0Thu,
-    w1Sun,
-    false
-  );
+  const w1Rescued = calculateHabitStreaks(weekdayFlexHabit, rescuedW1Checkins, w0Thu, w1Sun, false);
   assert.equal(w1Rescued.currentStreak, 2);
   assert.equal(w1Rescued.completedScheduledDays, 5);
   assert.equal(w1Rescued.completionRate, 1);
@@ -1598,7 +1604,7 @@ test('Flexible weekly habits with selected weekdays restrict TodayBoard & defici
     { habitId: 'h-21', dayIndex: w1Tue, done: true, updatedAt: 2 },
     { habitId: 'h-21', dayIndex: w1Fri, done: true, updatedAt: 2 },
   ];
-  const overMetrics = StreakCalculator.calculate(
+  const overMetrics = calculateHabitStreaks(
     weekdayFlexHabit,
     overDoneCheckins,
     w0Thu,
@@ -1611,7 +1617,7 @@ test('Flexible weekly habits with selected weekdays restrict TodayBoard & defici
 
   // If Week 1 had 3 check-ins, evaluating on Week 2 Thu (Fri still ahead) preserves 2w streak!
   const w2Thu = w2Mon + 3;
-  const w2ThuPending = StreakCalculator.calculate(
+  const w2ThuPending = calculateHabitStreaks(
     weekdayFlexHabit,
     overDoneCheckins,
     w0Thu,
@@ -1622,16 +1628,10 @@ test('Flexible weekly habits with selected weekdays restrict TodayBoard & defici
 
   // Evaluating on Week 2 Sat (Mon-Fri ended, only 2/3 done, no Sat checkin) -> breaks to 0w; adding Sat checkin rescues to 3w!
   const w2Sat = w2Mon + 5;
-  const w2SatBroken = StreakCalculator.calculate(
-    weekdayFlexHabit,
-    overDoneCheckins,
-    w0Thu,
-    w2Sat,
-    true
-  );
+  const w2SatBroken = calculateHabitStreaks(weekdayFlexHabit, overDoneCheckins, w0Thu, w2Sat, true);
   assert.equal(w2SatBroken.currentStreak, 0);
 
-  const w2SatRescued = StreakCalculator.calculate(
+  const w2SatRescued = calculateHabitStreaks(
     weekdayFlexHabit,
     [...overDoneCheckins, { habitId: 'h-21', dayIndex: w2Sat, done: true, updatedAt: 3 }],
     w0Thu,
@@ -1672,8 +1672,8 @@ test('HabitSchedule and versioned schedules work across Fixed<->Flex cross-week 
     ],
   };
 
-  assert.equal(HabitSchedule.getAtDay(fixedToFlexHabit, w1Wed).weeklyTarget, null);
-  assert.equal(HabitSchedule.getAtDay(fixedToFlexHabit, w2Mon).weeklyTarget, 2);
+  assert.equal(getHabitScheduleAtDay(fixedToFlexHabit, w1Wed).weeklyTarget, null);
+  assert.equal(getHabitScheduleAtDay(fixedToFlexHabit, w2Mon).weeklyTarget, 2);
 
   // Week 1: Mon, Wed, Fri all completed (3/3 fixed)
   // Week 2: Tue completed (1/2 flex), Thu missed/pending -> evaluated on Wed (Tue done, Thu..Sun remaining)
@@ -1684,8 +1684,8 @@ test('HabitSchedule and versioned schedules work across Fixed<->Flex cross-week 
     { habitId: 'h-30', dayIndex: w2Tue, done: true, updatedAt: 1 },
   ];
 
-  // StreakCalculator preserves 1w from completed fixed Week 1 while Week 2 is pending!
-  const metricsPendingW2 = StreakCalculator.calculate(fixedToFlexHabit, c1, w1Mon, w2Wed, true);
+  // calculateHabitStreaks preserves 1w from completed fixed Week 1 while Week 2 is pending!
+  const metricsPendingW2 = calculateHabitStreaks(fixedToFlexHabit, c1, w1Mon, w2Wed, true);
   assert.equal(metricsPendingW2.streakUnit, 'weeks');
   assert.equal(metricsPendingW2.currentStreak, 1);
 
@@ -1694,27 +1694,21 @@ test('HabitSchedule and versioned schedules work across Fixed<->Flex cross-week 
     ...c1,
     { habitId: 'h-30', dayIndex: w2Mon + 3, done: true, updatedAt: 2 },
   ];
-  const metricsDoneW2 = StreakCalculator.calculate(fixedToFlexHabit, c1Done, w1Mon, w2Sun, false);
+  const metricsDoneW2 = calculateHabitStreaks(fixedToFlexHabit, c1Done, w1Mon, w2Sun, false);
   assert.equal(metricsDoneW2.currentStreak, 2);
   assert.equal(metricsDoneW2.scheduledDays, 5);
   assert.equal(metricsDoneW2.completedScheduledDays, 5);
   assert.equal(metricsDoneW2.completionRate, 1);
 
-  // PeriodDayStats & ChartsAnalytics respect Week 1 fixed days vs Week 2 flex days
-  const stats = StreakCalculator.getPeriodDayStats([fixedToFlexHabit], c1Done, w1Mon, w2Sun, w2Sun);
+  // PeriodDayStats & computeHabitTrendBuckets respect Week 1 fixed days vs Week 2 flex days
+  const stats = computePeriodDayStats([fixedToFlexHabit], c1Done, w1Mon, w2Sun, w2Sun);
   assert.deepEqual(stats.get(w1Mon), { scheduled: 1, done: 1 });
   assert.equal(stats.get(w1Mon + 1), undefined); // Week 1 Tue was off-schedule fixed
   assert.deepEqual(stats.get(w2Tue), { scheduled: 1, done: 1 });
   assert.deepEqual(stats.get(w2Mon + 3), { scheduled: 1, done: 1 });
   assert.equal(stats.get(w2Mon + 5), undefined); // Week 2 quota met -> rest day
 
-  const weeklyTrend = ChartsAnalytics.habitTrendBuckets(
-    [fixedToFlexHabit],
-    c1Done,
-    w1Mon,
-    w2Sun,
-    4
-  );
+  const weeklyTrend = computeHabitTrendBuckets([fixedToFlexHabit], c1Done, w1Mon, w2Sun, 4);
   assert.equal(weeklyTrend.length, 2);
   assert.equal(weeklyTrend[0].scheduledCount, 3);
   assert.equal(weeklyTrend[0].doneCount, 3);
@@ -1745,7 +1739,7 @@ test('HabitSchedule and versioned schedules work across Fixed<->Flex cross-week 
   ];
 
   // On Sunday (last day of Week 1), 2 done Mon-Wed -> 1 remaining needed -> mustDoToday = true!
-  const sunFlexStatus = TodayBoard.getFlexibleWeekStatus(midWeekSplit, cMid, w1Sun);
+  const sunFlexStatus = getFlexibleWeekStatus(midWeekSplit, cMid, w1Sun);
   assert.ok(sunFlexStatus);
   assert.equal(sunFlexStatus.doneInWeek, 2);
   assert.equal(sunFlexStatus.effectiveTarget, 3);
@@ -1753,10 +1747,10 @@ test('HabitSchedule and versioned schedules work across Fixed<->Flex cross-week 
   assert.equal(sunFlexStatus.remainingDays, 1);
   assert.equal(sunFlexStatus.mustDoToday, true);
 
-  // If completed on Thu, Fri is already satisfied (3/3) and hidden from TodayBoard
+  // If completed on Thu, Fri is already satisfied (3/3) and hidden from Today board
   const cMidDone = [...cMid, { habitId: 'h-31', dayIndex: w1Thu, done: true, updatedAt: 2 }];
-  assert.equal(TodayBoard.getScheduledHabits([midWeekSplit], w1Fri, cMidDone).length, 0);
-  const wkProg = StreakCalculator.calculateWeeklyProgress(midWeekSplit, cMidDone, w1Fri);
+  assert.equal(getScheduledHabits([midWeekSplit], w1Fri, cMidDone).length, 0);
+  const wkProg = calculateWeeklyProgress(midWeekSplit, cMidDone, w1Fri);
   assert.equal(wkProg.completedDays, 3);
   assert.equal(wkProg.scheduledDays, 3);
   assert.equal(wkProg.isComplete, true);
@@ -1783,7 +1777,7 @@ test('HabitSchedule and versioned schedules work across Fixed<->Flex cross-week 
     { habitId: 'h-32', dayIndex: w2Mon, done: true, updatedAt: 1 },
   ];
   // Current streak is measured in 'days' (latest schedule is Fixed), carrying 2 done from passed Flex Week 1 + Mon Week 2 = 3d!
-  const mFlexToFixed = StreakCalculator.calculate(flexToFixed, cFlexToFixed, w1Mon, w2Wed, true);
+  const mFlexToFixed = calculateHabitStreaks(flexToFixed, cFlexToFixed, w1Mon, w2Wed, true);
   assert.equal(mFlexToFixed.streakUnit, 'days');
   assert.equal(mFlexToFixed.currentStreak, 3);
   assert.equal(mFlexToFixed.scheduledDays, 4); // 2 in W1 + Mon & Wed in W2
@@ -1846,33 +1840,27 @@ test('Measured habits domain helpers, stepped dailyTarget discipline metrics, an
     { habitId: 'h-40', dayIndex: w2Wed, done: true, updatedAt: 202 },
   ];
 
-  assert.equal(HabitSchedule.isCheckinDoneForDay(steppedHabit, checkins[0], w1Mon), true);
-  assert.equal(HabitSchedule.isCheckinDoneForDay(steppedHabit, checkins[8], w2Tue), false);
-  assert.equal(HabitSchedule.isCheckinDoneForDay(steppedHabit, checkins[9], w2Wed), true);
-  assert.equal(HabitSchedule.getCheckinValueForDay(steppedHabit, checkins[9], w2Wed), 30);
+  assert.equal(isHabitCheckinDoneForDay(steppedHabit, checkins[0], w1Mon), true);
+  assert.equal(isHabitCheckinDoneForDay(steppedHabit, checkins[8], w2Tue), false);
+  assert.equal(isHabitCheckinDoneForDay(steppedHabit, checkins[9], w2Wed), true);
+  assert.equal(getHabitCheckinValueForDay(steppedHabit, checkins[9], w2Wed), 30);
 
   // Streak across W1..W2 Wed: W2 Tue (15 < 30) broke the streak before W2 Wed!
-  const metrics = StreakCalculator.calculate(steppedHabit, checkins, w1Mon, w2Wed, true);
+  const metrics = calculateHabitStreaks(steppedHabit, checkins, w1Mon, w2Wed, true);
   assert.equal(metrics.currentStreak, 1);
   assert.equal(metrics.longestStreak, 8); // 7 in W1 + W2 Mon = 8
   assert.equal(metrics.scheduledDays, 10);
   assert.equal(metrics.completedScheduledDays, 9);
 
   // Summary carries totalValue & unit for measured habit
-  const summaries = StreakCalculator.summarizeHabitsForRange(
-    [steppedHabit],
-    checkins,
-    w1Mon,
-    w2Wed,
-    w2Wed
-  );
+  const summaries = summarizeHabitsForRange([steppedHabit], checkins, w1Mon, w2Wed, w2Wed);
   assert.equal(summaries.length, 1);
   // 7*15 + 30 + 15 + 30 = 105 + 75 = 180
   assert.equal(summaries[0].totalValue, 180);
   assert.equal(summaries[0].unit, 'min');
 
   // Volume analytics buckets: Daily view for 10 days (w1Mon..w2Wed) -> each bucket shows target 15 in W1 and 30 in W2
-  const dailyVol = ChartsAnalytics.habitVolumeBuckets(steppedHabit, checkins, w1Mon, w2Wed, 14);
+  const dailyVol = computeHabitVolumeBuckets(steppedHabit, checkins, w1Mon, w2Wed, 14);
   assert.equal(dailyVol.length, 10);
   assert.equal(dailyVol[0].targetTotal, 15);
   assert.equal(dailyVol[0].targetPerDay, 15);
@@ -1882,7 +1870,7 @@ test('Measured habits domain helpers, stepped dailyTarget discipline metrics, an
   assert.equal(dailyVol[8].targetTotal, 30); // w2Tue
   assert.equal(dailyVol[8].actualTotal, 15);
 
-  const volSummary = ChartsAnalytics.summarizeHabitVolume(steppedHabit, checkins, w1Mon, w2Wed);
+  const volSummary = summarizeHabitVolume(steppedHabit, checkins, w1Mon, w2Wed);
   assert.equal(volSummary.totalVolume, 180);
   assert.equal(volSummary.activeDaysLogged, 10);
   assert.equal(volSummary.averagePerActiveDay, 18);
@@ -1909,41 +1897,35 @@ test('Measured habits domain helpers, stepped dailyTarget discipline metrics, an
     { habitId: 'h-41', dayIndex: w2Mon, done: true, value: 20, updatedAt: 1 },
     { habitId: 'h-41', dayIndex: w2Tue, done: false, value: 12, updatedAt: 2 }, // partial doesn't satisfy quota!
   ];
-  const flexStatus = TodayBoard.getFlexibleWeekStatus(flexMeasured, flexCheckins, w2Wed);
+  const flexStatus = getFlexibleWeekStatus(flexMeasured, flexCheckins, w2Wed);
   assert.ok(flexStatus);
   assert.equal(flexStatus.doneInWeek, 1);
   assert.equal(flexStatus.remainingNeeded, 2);
 
   // Flexible weekly volume bucket target over W2 (full week 7 days -> 3 * 20 = 60)
-  const flexVol = ChartsAnalytics.habitVolumeBuckets(
-    flexMeasured,
-    flexCheckins,
-    w2Mon,
-    w2Mon + 6,
-    4
-  );
+  const flexVol = computeHabitVolumeBuckets(flexMeasured, flexCheckins, w2Mon, w2Mon + 6, 4);
   assert.equal(flexVol.length, 1);
   assert.equal(flexVol[0].actualTotal, 32); // 20 + 12 actual pages logged
   assert.equal(flexVol[0].targetTotal, 60); // 3 * 20
 });
 
-test('Primary analytics enhancements: previousPeriod, movingAvgRate, perfectDaysSummary, habitTrendDeltas, and volume target ratio', () => {
-  // 1. DateRangeResolver.previousPeriod
-  const prev7 = DateRangeResolver.previousPeriod('last_7', 100, 106);
+test('Primary analytics enhancements: getPreviousPeriodRange, movingAvgRate, computePerfectDaysSummary, computeHabitTrendDeltas, and volume target ratio', () => {
+  // 1. getPreviousPeriodRange
+  const prev7 = getPreviousPeriodRange('last_7', 100, 106);
   assert.ok(prev7);
   assert.equal(prev7.startDay, 93);
   assert.equal(prev7.endDay, 99);
 
   const novStart = CivilCalendar.fromLocalDate(2026, 11, 1);
   const novEnd = CivilCalendar.fromLocalDate(2026, 11, 30);
-  const prevMonth = DateRangeResolver.previousPeriod('prev_month', novStart, novEnd);
+  const prevMonth = getPreviousPeriodRange('prev_month', novStart, novEnd);
   assert.ok(prevMonth);
   assert.equal(prevMonth.startDay, CivilCalendar.fromLocalDate(2026, 10, 1));
   assert.equal(prevMonth.endDay, CivilCalendar.fromLocalDate(2026, 10, 31));
 
-  assert.equal(DateRangeResolver.previousPeriod('all_time', 0, 100), null);
+  assert.equal(getPreviousPeriodRange('all_time', 0, 100), null);
 
-  // 2. ChartsAnalytics moving average, perfect days, trend deltas + bonus count, volume achievement
+  // 2. Charts analytics moving average, perfect days, trend deltas + bonus count, volume achievement
   const mon = CivilCalendar.fromLocalDate(2026, 11, 2); // Monday
   const dailyMeasured: Habit = {
     id: 'h-50',
@@ -1986,25 +1968,19 @@ test('Primary analytics enhancements: previousPeriod, movingAvgRate, perfectDays
     { habitId: 'h-51', dayIndex: mon + 2, done: true, updatedAt: 10 }, // +1 bonus over weeklyTarget 2
   ];
 
-  const trend = ChartsAnalytics.habitTrendBuckets([dailyMeasured], checkins, mon, mon + 9, 14);
+  const trend = computeHabitTrendBuckets([dailyMeasured], checkins, mon, mon + 9, 14);
   assert.equal(trend.length, 10);
   assert.equal(trend[0].movingAvgRate, 0);
   assert.equal(trend[4].movingAvgRate, 0.4); // 0,0,0,1,1 avg = 2/5 = 0.4
   assert.equal(trend[9].movingAvgRate, 1);
 
-  const perfect = ChartsAnalytics.perfectDaysSummary(
-    [dailyMeasured],
-    checkins,
-    mon,
-    mon + 9,
-    mon + 9
-  );
+  const perfect = computePerfectDaysSummary([dailyMeasured], checkins, mon, mon + 9, mon + 9);
   assert.equal(perfect.perfectDays, 7);
   assert.equal(perfect.scheduledDaysWithHabits, 10);
   assert.equal(perfect.currentPerfectStreak, 7);
   assert.equal(perfect.longestPerfectStreak, 7);
 
-  const deltas = ChartsAnalytics.habitTrendDeltas(
+  const deltas = computeHabitTrendDeltas(
     [dailyMeasured, flexHabit],
     checkins,
     mon,
@@ -2014,7 +1990,7 @@ test('Primary analytics enhancements: previousPeriod, movingAvgRate, perfectDays
   assert.equal(deltas.get('h-50')?.deltaPct, 60); // first 5d = 40%, second 5d = 100% -> +60%
   assert.equal(deltas.get('h-51')?.bonusCount, 1);
 
-  const vol = ChartsAnalytics.summarizeHabitVolume(dailyMeasured, checkins, mon, mon + 9);
+  const vol = summarizeHabitVolume(dailyMeasured, checkins, mon, mon + 9);
   assert.equal(vol.totalVolume, 145);
   assert.equal(vol.totalTargetVolume, 200);
   assert.equal(vol.volumeAchievementRate, 0.725);
@@ -2211,7 +2187,7 @@ test('AdvancedAnalytics computes bounce-back, at-risk, matrix, flex/measured, sc
     tasks,
   };
 
-  const report = AdvancedAnalytics.compute({
+  const report = computeAdvancedAnalytics({
     snapshot,
     targetHabits: [fixedHabit, flexHabit],
     startDay: w0Mon,
@@ -2327,7 +2303,7 @@ test('AdvancedAnalytics habitWeekdayMatrix distinguishes allowed vs off-schedule
     tasks: [],
   };
 
-  const fullWeek = AdvancedAnalytics.compute({
+  const fullWeek = computeAdvancedAnalytics({
     snapshot,
     targetHabits: [monSatOnly],
     startDay: mon,
@@ -2352,7 +2328,7 @@ test('AdvancedAnalytics habitWeekdayMatrix distinguishes allowed vs off-schedule
   assert.equal(row.cells[6].isOffSchedule, true);
 
   // Even in a 1-day range (Monday), Tue-Fri remain allowed and Sat-Sun remain off-schedule
-  const singleDay = AdvancedAnalytics.compute({
+  const singleDay = computeAdvancedAnalytics({
     snapshot,
     targetHabits: [monSatOnly],
     startDay: mon,
@@ -2366,28 +2342,28 @@ test('AdvancedAnalytics habitWeekdayMatrix distinguishes allowed vs off-schedule
 });
 
 test('Helpers.formatByteSize scales across B, KB, MB, and GB cleanly', () => {
-  assert.equal(Helpers.formatByteSize(undefined), '—');
-  assert.equal(Helpers.formatByteSize(Number.NaN), '—');
-  assert.equal(Helpers.formatByteSize(Number.POSITIVE_INFINITY), '—');
-  assert.equal(Helpers.formatByteSize(-10), '—');
+  assert.equal(formatByteSize(undefined), '—');
+  assert.equal(formatByteSize(Number.NaN), '—');
+  assert.equal(formatByteSize(Number.POSITIVE_INFINITY), '—');
+  assert.equal(formatByteSize(-10), '—');
 
-  assert.equal(Helpers.formatByteSize(0), '0 B');
-  assert.equal(Helpers.formatByteSize(512), '512 B');
-  assert.equal(Helpers.formatByteSize(1023), '1023 B');
+  assert.equal(formatByteSize(0), '0 B');
+  assert.equal(formatByteSize(512), '512 B');
+  assert.equal(formatByteSize(1023), '1023 B');
 
-  assert.equal(Helpers.formatByteSize(1024), '1 KB');
-  assert.equal(Helpers.formatByteSize(1536), '1.5 KB');
-  assert.equal(Helpers.formatByteSize(12800), '12.5 KB');
+  assert.equal(formatByteSize(1024), '1 KB');
+  assert.equal(formatByteSize(1536), '1.5 KB');
+  assert.equal(formatByteSize(12800), '12.5 KB');
   // Avoid displaying 1024.0 KB due to rounding just below 1 MB
-  assert.equal(Helpers.formatByteSize(1024 * 1024 - 10), '1 MB');
+  assert.equal(formatByteSize(1024 * 1024 - 10), '1 MB');
 
-  assert.equal(Helpers.formatByteSize(1024 * 1024), '1 MB');
-  assert.equal(Helpers.formatByteSize(1.25 * 1024 * 1024), '1.25 MB');
-  assert.equal(Helpers.formatByteSize(1.5 * 1024 * 1024), '1.5 MB');
-  assert.equal(Helpers.formatByteSize(1024 * 1024 * 1024 - 100), '1 GB');
+  assert.equal(formatByteSize(1024 * 1024), '1 MB');
+  assert.equal(formatByteSize(1.25 * 1024 * 1024), '1.25 MB');
+  assert.equal(formatByteSize(1.5 * 1024 * 1024), '1.5 MB');
+  assert.equal(formatByteSize(1024 * 1024 * 1024 - 100), '1 GB');
 
-  assert.equal(Helpers.formatByteSize(1024 * 1024 * 1024), '1 GB');
-  assert.equal(Helpers.formatByteSize(2.45 * 1024 * 1024 * 1024), '2.45 GB');
+  assert.equal(formatByteSize(1024 * 1024 * 1024), '1 GB');
+  assert.equal(formatByteSize(2.45 * 1024 * 1024 * 1024), '2.45 GB');
 });
 
 test('ChartsAnalytics.perfectDaysSummary preserves prior streak while todayDay is partially completed', () => {
@@ -2425,12 +2401,12 @@ test('ChartsAnalytics.perfectDaysSummary preserves prior streak while todayDay i
   }
 
   // 0 of 2 done today -> preserves 5d perfect streak
-  const morning = ChartsAnalytics.perfectDaysSummary(habits, baseCheckins, start, today, today);
+  const morning = computePerfectDaysSummary(habits, baseCheckins, start, today, today);
   assert.equal(morning.perfectDays, 5);
   assert.equal(morning.currentPerfectStreak, 5);
 
   // 1 of 2 done today -> still in progress, preserves 5d perfect streak
-  const midDay = ChartsAnalytics.perfectDaysSummary(
+  const midDay = computePerfectDaysSummary(
     habits,
     [...baseCheckins, { habitId: 'h-1', dayIndex: today, done: true, updatedAt: 2 }],
     start,
@@ -2441,7 +2417,7 @@ test('ChartsAnalytics.perfectDaysSummary preserves prior streak while todayDay i
   assert.equal(midDay.currentPerfectStreak, 5);
 
   // 2 of 2 done today -> extends streak to 6d
-  const completedToday = ChartsAnalytics.perfectDaysSummary(
+  const completedToday = computePerfectDaysSummary(
     habits,
     [
       ...baseCheckins,
@@ -2456,7 +2432,7 @@ test('ChartsAnalytics.perfectDaysSummary preserves prior streak while todayDay i
   assert.equal(completedToday.currentPerfectStreak, 6);
 
   // Incomplete past day (e.g. viewing a range ending before today) resets currentPerfectStreak to 0
-  const pastIncomplete = ChartsAnalytics.perfectDaysSummary(
+  const pastIncomplete = computePerfectDaysSummary(
     habits,
     [...baseCheckins, { habitId: 'h-1', dayIndex: today, done: true, updatedAt: 2 }],
     start,
@@ -2473,20 +2449,14 @@ test('ChartsAnalytics.perfectDaysSummary preserves prior streak while todayDay i
     extendedCheckins.push({ habitId: 'h-1', dayIndex: d, done: true, updatedAt: 1 });
     extendedCheckins.push({ habitId: 'h-2', dayIndex: d, done: true, updatedAt: 1 });
   }
-  const windowed = ChartsAnalytics.perfectDaysSummary(
-    extendedHabits,
-    extendedCheckins,
-    start,
-    today,
-    today
-  );
+  const windowed = computePerfectDaysSummary(extendedHabits, extendedCheckins, start, today, today);
   assert.equal(windowed.perfectDays, 5);
   assert.equal(windowed.scheduledDaysWithHabits, 6);
   assert.equal(windowed.currentPerfectStreak, 10);
   assert.equal(windowed.longestPerfectStreak, 10);
 });
 
-test('Utils edge cases: CivilCalendar labels/parsing, DateRangeResolver custom inversion, HabitAppearance invalid inputs, and empty analytics', () => {
+test('Utils edge cases: CivilCalendar labels/parsing, resolveDateRange custom inversion, HabitAppearance invalid inputs, and empty analytics', () => {
   const day = CivilCalendar.fromLocalDate(2026, 2, 28);
   assert.equal(CivilCalendar.weekdayShortLabel(0), 'Mon');
   assert.equal(CivilCalendar.weekdayShortLabel(99), '');
@@ -2504,27 +2474,27 @@ test('Utils edge cases: CivilCalendar labels/parsing, DateRangeResolver custom i
   assert.equal(CivilCalendar.countScheduledInRange(0, day, day + 5), 0);
   assert.equal(CivilCalendar.countScheduledInRange(127, day + 5, day), 0);
 
-  // DateRangeResolver custom inversion & previousPeriod null for all_time
-  const custom = DateRangeResolver.resolve('custom', day, {
+  // resolveDateRange custom inversion & getPreviousPeriodRange null for all_time
+  const custom = resolveDateRange('custom', day, {
     customStartDay: day + 5,
     customEndDay: day - 10,
   });
   assert.equal(custom.startDay, day - 10);
   assert.equal(custom.endDay, day + 5);
-  assert.equal(DateRangeResolver.previousPeriod('all_time', day - 30, day), null);
+  assert.equal(getPreviousPeriodRange('all_time', day - 30, day), null);
 
   // HabitAppearance fallbacks
   assert.equal(HabitAppearance.normalizeHex('not-hex'), null);
   assert.equal(HabitAppearance.getContrastTextColor('#FFFFFF'), '#0A0B0E');
   assert.equal(HabitAppearance.getContrastTextColor('#000000'), '#FFFFFF');
 
-  // Empty snapshot analytics across StreakCalculator, ChartsAnalytics, AdvancedAnalytics
+  // Empty snapshot analytics
   const emptySnap: DomainSnapshot = { habits: [], checkins: [], notes: [], tasks: [] };
-  const emptyPerfect = ChartsAnalytics.perfectDaysSummary([], [], day - 6, day, day);
+  const emptyPerfect = computePerfectDaysSummary([], [], day - 6, day, day);
   assert.equal(emptyPerfect.scheduledDaysWithHabits, 0);
   assert.equal(emptyPerfect.perfectRate, null);
 
-  const emptyAdv = AdvancedAnalytics.compute({
+  const emptyAdv = computeAdvancedAnalytics({
     snapshot: emptySnap,
     targetHabits: [],
     startDay: day - 6,
@@ -2536,4 +2506,127 @@ test('Utils edge cases: CivilCalendar labels/parsing, DateRangeResolver custom i
   assert.equal(emptyAdv.loggingDiscipline.retroactiveRate, null);
   assert.deepEqual(emptyAdv.atRiskHabits, []);
   assert.deepEqual(emptyAdv.notesInsights.entries, []);
+});
+
+test('TodayBoard.sortTodayHabits and sortHabits handle all sort modes deterministically', () => {
+  const habits: Habit[] = [
+    {
+      id: 'h-1',
+      name: 'Read',
+      color: '#3B82F6',
+      weekdays: 127,
+      weeklyTarget: null,
+      reminderSlotIds: ['slot-eve'],
+      startDay: 100,
+      archivedAt: null,
+      createdAt: 100,
+      updatedAt: 100,
+    },
+    {
+      id: 'h-2',
+      name: 'Meditate',
+      color: '#22C55E',
+      weekdays: 127,
+      weeklyTarget: 3,
+      reminderSlotIds: ['slot-deleted', 'slot-morn'],
+      startDay: 100,
+      archivedAt: null,
+      createdAt: 200,
+      updatedAt: 200,
+    },
+    {
+      id: 'h-3',
+      name: 'walk',
+      color: '#F59E0B',
+      weekdays: 127,
+      weeklyTarget: null,
+      startDay: 100,
+      archivedAt: null,
+      createdAt: 300,
+      updatedAt: 300,
+    },
+  ];
+
+  const activeSlotMap = new Map<string, ReminderSlot>([
+    [
+      'slot-morn',
+      {
+        id: 'slot-morn',
+        label: 'Morning',
+        time: '08:00',
+        createdAt: 1,
+        updatedAt: 1,
+        deletedAt: null,
+      },
+    ],
+    [
+      'slot-eve',
+      {
+        id: 'slot-eve',
+        label: 'Evening',
+        time: '21:00',
+        createdAt: 2,
+        updatedAt: 2,
+        deletedAt: null,
+      },
+    ],
+  ]);
+
+  assert.equal(getEarliestHabitReminderTime(habits[1], activeSlotMap), '08:00');
+  assert.equal(getEarliestHabitReminderTime(habits[2], activeSlotMap), null);
+
+  assert.deepEqual(
+    sortTodayHabits(habits, 'default').map((h) => h.id),
+    ['h-1', 'h-2', 'h-3']
+  );
+  assert.deepEqual(
+    sortTodayHabits(habits, 'unfinished_first', {
+      isDone: (h) => h.id === 'h-1',
+    }).map((h) => h.id),
+    ['h-2', 'h-3', 'h-1']
+  );
+  assert.deepEqual(
+    sortTodayHabits(habits, 'reminder_time', { activeSlotMap }).map((h) => h.id),
+    ['h-2', 'h-1', 'h-3']
+  );
+  assert.deepEqual(
+    sortTodayHabits(habits, 'streak_desc', {
+      getStreak: (h) =>
+        h.id === 'h-1'
+          ? { currentStreak: 10, streakUnit: 'days' }
+          : h.id === 'h-2'
+            ? { currentStreak: 2, streakUnit: 'weeks' } // 14d > 10d
+            : { currentStreak: 3, streakUnit: 'days' },
+    }).map((h) => h.id),
+    ['h-2', 'h-1', 'h-3']
+  );
+  assert.deepEqual(
+    sortTodayHabits(habits, 'name').map((h) => h.id),
+    ['h-2', 'h-1', 'h-3']
+  );
+
+  // HabitsSortMode: newest, reminder_time, streak_desc, rate_desc, name
+  assert.deepEqual(
+    sortHabits(habits, 'newest').map((h) => h.id),
+    ['h-3', 'h-2', 'h-1']
+  );
+  assert.deepEqual(
+    sortHabits(habits, 'reminder_time', { activeSlotMap }).map((h) => h.id),
+    ['h-2', 'h-1', 'h-3']
+  );
+  assert.deepEqual(
+    sortHabits(habits, 'rate_desc', {
+      getMetrics: (h) =>
+        h.id === 'h-1'
+          ? { currentStreak: 2, streakUnit: 'days', completionRate: 0.5 }
+          : h.id === 'h-2'
+            ? { currentStreak: 1, streakUnit: 'weeks', completionRate: 0.9 }
+            : { currentStreak: 5, streakUnit: 'days', completionRate: 0.9 },
+    }).map((h) => h.id),
+    ['h-2', 'h-3', 'h-1']
+  );
+  assert.deepEqual(
+    sortHabits(habits, 'name').map((h) => h.id),
+    ['h-2', 'h-1', 'h-3']
+  );
 });

@@ -1,6 +1,6 @@
-import type { PeriodComparisonView } from '../../store/history-selectors';
+import type { PeriodComparisonView } from '../../types/views';
 import { DayCellTone } from '../../utils/date-range';
-import { StreakUnit } from '../../utils/streak-calculator';
+import { StreakUnit } from '../../utils/streaks/types';
 
 export type { PeriodComparisonView };
 

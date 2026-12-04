@@ -1,7 +1,7 @@
 import { For, JSX, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { Habit, HabitCheckin } from '../../types/domain';
-import { ChartsAnalytics } from '../../utils/charts-analytics';
-import { DateRangeResolver } from '../../utils/date-range';
+import { computeHabitTrendBuckets } from '../../utils/charts-analytics';
+import { formatDateRangeLabel } from '../../utils/date-range';
 
 interface ConsistencyTrendChartProps {
   targetHabits: Habit[];
@@ -36,7 +36,7 @@ export function ConsistencyTrendChart(props: ConsistencyTrendChartProps): JSX.El
   });
 
   const trendBuckets = createMemo(() =>
-    ChartsAnalytics.habitTrendBuckets(
+    computeHabitTrendBuckets(
       props.targetHabits,
       props.checkins,
       props.effectiveRangeStart,
@@ -164,11 +164,8 @@ export function ConsistencyTrendChart(props: ConsistencyTrendChartProps): JSX.El
               when={activeTrendPoint()}
               fallback={
                 <span>
-                  {DateRangeResolver.formatRangeLabel(
-                    props.effectiveRangeStart,
-                    props.effectiveRangeEnd
-                  )}{' '}
-                  · {Math.round(props.completionRate * 100)}% avg
+                  {formatDateRangeLabel(props.effectiveRangeStart, props.effectiveRangeEnd)} ·{' '}
+                  {Math.round(props.completionRate * 100)}% avg
                 </span>
               }
             >

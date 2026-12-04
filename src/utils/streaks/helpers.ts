@@ -1,6 +1,6 @@
 import { Habit, HabitCheckin } from '../../types/domain';
 import { CivilCalendar } from '../civil-calendar';
-import { HabitSchedule } from '../habit-schedule';
+import { isHabitCheckinDoneForDay } from '../habit-schedule';
 
 export function groupCheckinsByHabit(checkins: HabitCheckin[]): Map<string, HabitCheckin[]> {
   const map = new Map<string, HabitCheckin[]>();
@@ -18,10 +18,7 @@ export function groupCheckinsByHabit(checkins: HabitCheckin[]): Map<string, Habi
 export function buildHabitDoneSet(habit: Habit, checkins: HabitCheckin[]): Set<number> {
   const doneSet = new Set<number>();
   for (const entry of checkins) {
-    if (
-      entry.habitId === habit.id &&
-      HabitSchedule.isCheckinDoneForDay(habit, entry, entry.dayIndex)
-    ) {
+    if (entry.habitId === habit.id && isHabitCheckinDoneForDay(habit, entry, entry.dayIndex)) {
       doneSet.add(entry.dayIndex);
     }
   }

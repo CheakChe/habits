@@ -71,8 +71,6 @@ export class RemindersController {
       return {
         badgeEnabled: local.badgeEnabled,
         calendarEnabled: settings?.calendarEnabled ?? DEFAULT_TRACKER_SETTINGS.calendarEnabled,
-        taskReminderSlotId:
-          settings?.taskReminderSlotId ?? DEFAULT_TRACKER_SETTINGS.taskReminderSlotId,
         horizonDays: settings?.horizonDays ?? DEFAULT_TRACKER_SETTINGS.horizonDays,
         calendarId: settings?.calendarId ?? DEFAULT_TRACKER_SETTINGS.calendarId,
         calendarTimeZone: settings?.calendarTimeZone ?? DEFAULT_TRACKER_SETTINGS.calendarTimeZone,
@@ -219,15 +217,6 @@ export class RemindersController {
       await this.deps.db.deleteReminderSlot(id);
       await this.deps.reloadFromDb();
     }
-    this.deps.onInvalidateCalendarPlan?.();
-  }
-
-  public setTaskReminderSlotId(slotId: string | null): void {
-    const normalized = ReminderPlanner.normalizeTaskReminderSlotId(slotId);
-    void this.deps.updateSettings((current) => ({
-      taskReminderSlotId: normalized,
-      remindersUpdatedAt: Math.max(Date.now(), current.remindersUpdatedAt + 1),
-    }));
     this.deps.onInvalidateCalendarPlan?.();
   }
 

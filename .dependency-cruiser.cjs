@@ -17,6 +17,14 @@ module.exports = {
       to: { path: '^src/(store|ui)/' },
     },
     {
+      name: 'base-types-must-not-depend-on-utils-or-services',
+      severity: 'error',
+      comment:
+        'Base domain and sync contracts (src/types/domain.ts, src/types/sync.ts) must not depend upward on utils or service layers.',
+      from: { path: '^src/types/(domain|sync)\\.ts$' },
+      to: { path: '^src/(auth|db|sync|utils)/' },
+    },
+    {
       name: 'store-must-not-depend-on-ui',
       severity: 'error',
       comment: 'Store layer (src/store/) must stay decoupled from SolidJS UI components.',
@@ -30,6 +38,14 @@ module.exports = {
         'UI layer (src/ui/ and src/App.tsx) must go through src/store/ instead of importing auth, db, or sync directly.',
       from: { path: '^src/(ui/|App\\.tsx$)' },
       to: { path: '^src/(auth|db|sync)/' },
+    },
+    {
+      name: 'ui-components-must-not-depend-on-store',
+      severity: 'error',
+      comment:
+        'Presentation UI components (src/ui/) must stay decoupled from src/store/ and receive data/callbacks via props from App.tsx.',
+      from: { path: '^src/ui/' },
+      to: { path: '^src/store/' },
     },
     {
       name: 'not-to-dev-dep',

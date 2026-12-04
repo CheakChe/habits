@@ -46,20 +46,6 @@ export default tseslint.config(
         ...globals.es2022,
       },
     },
-    rules: {
-      '@typescript-eslint/no-floating-promises': [
-        'error',
-        {
-          allowForKnownSafeCalls: [
-            {
-              from: 'package',
-              name: ['test', 'describe', 'it', 'suite'],
-              package: 'node:test',
-            },
-          ],
-        },
-      ],
-    },
   },
   {
     files: ['tests/ui/**/*.{ts,tsx}'],
