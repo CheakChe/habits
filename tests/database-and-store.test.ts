@@ -3284,3 +3284,153 @@ test('TrackerStore persists Today and Habits sort modes and resetPreferencesToDe
     store.dispose();
   }
 });
+
+test('TrackerStore updates hasGoogleToken immediately when token expires during sleep and preserves dirty during isRemoteUnchanged', async () => {
+  const env = installTestGlobals();
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  const prevNav = (globalThis as Record<string, unknown>).navigator;
+
+  const docListeners = new Map<string, Set<() => void>>();
+  const winListeners = new Map<string, Set<() => void>>();
+  let visibilityState: 'visible' | 'hidden' = 'visible';
+
+  const winObj = globalThis.window as unknown as Record<string, unknown>;
+  winObj.addEventListener = (type: string, fn: () => void) => {
+    const set = winListeners.get(type) ?? new Set();
+    set.add(fn);
+    winListeners.set(type, set);
+  };
+  winObj.removeEventListener = (type: string, fn: () => void) => {
+    winListeners.get(type)?.delete(fn);
+  };
+
+  Object.defineProperty(globalThis, 'document', {
+    value: {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: (type: string, fn: () => void) => {
+        const set = docListeners.get(type) ?? new Set();
+        set.add(fn);
+        docListeners.set(type, set);
+      },
+      removeEventListener: (type: string, fn: () => void) => {
+        docListeners.get(type)?.delete(fn);
+      },
+    },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { onLine: true },
+    configurable: true,
+    writable: true,
+  });
+
+  onTestFinished(() => {
+    if (prevDoc === undefined) delete (globalThis as Record<string, unknown>).document;
+    else Object.defineProperty(globalThis, 'document', { value: prevDoc, configurable: true });
+    if (prevNav === undefined) delete (globalThis as Record<string, unknown>).navigator;
+    else Object.defineProperty(globalThis, 'navigator', { value: prevNav, configurable: true });
+    env.restore();
+  });
+
+  let now = 1_000_000;
+  const session = new SessionManager({
+    oauthClientId: 'test-client-id',
+    nowFn: () => now,
+    fetchFn: () => Promise.resolve(new Response(JSON.stringify({}), { status: 200 })),
+    getGisOAuth2: () => ({
+      initTokenClient: (cfg) => ({
+        requestAccessToken: () =>
+          cfg.callback({
+            access_token: 'tok-sleep-test',
+            expires_in: 3600,
+            scope:
+              'https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/calendar.app.created',
+          }),
+      }),
+      hasGrantedAllScopes: () => true,
+    }),
+  });
+
+  let resolveUnchanged: ((val: boolean) => void) | null = null;
+  let confirmUploadCalls = 0;
+  const mockDriveSync = {
+    resetUploadCache: () => {},
+    isRemoteUnchanged: () =>
+      new Promise<boolean>((resolve) => {
+        resolveUnchanged = resolve;
+      }),
+    prepareSync: (_m: unknown, _t: unknown, local: DomainSnapshot) =>
+      Promise.resolve({
+        status: 'needs-upload-confirm',
+        remoteFileId: null,
+        remoteVersion: null,
+        remoteModifiedTime: null,
+        localChanged: false,
+        mergedSnapshot: local,
+        mergedBytes: packSnapshot(local),
+        summary: {
+          habitsCount: local.habits.length,
+          checkinsCount: local.checkins.length,
+          notesCount: local.notes.length,
+          tasksCount: local.tasks.length,
+          byteSize: 64,
+        },
+      } satisfies SyncPreparationResult),
+    confirmAndUpload: () => {
+      confirmUploadCalls += 1;
+      return Promise.resolve();
+    },
+  } as unknown as DriveSyncService;
+
+  const store = new TrackerStore({
+    db: new HabitDatabase(),
+    session,
+    driveSync: mockDriveSync,
+  });
+
+  try {
+    store.init();
+    await store.domain.flushPendingWrites();
+    await store.auth.selectGoogle();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(store.auth.hasGoogleToken(), true);
+    assert.equal(store.drive.dirty(), false);
+
+    // 1. Mutation made while isRemoteUnchanged() is in flight must not be wiped to dirty=false
+    for (const fn of winListeners.get('online') ?? []) fn();
+    await new Promise((r) => setTimeout(r, 10));
+    const resolveCheck = resolveUnchanged as ((val: boolean) => void) | null;
+    assert.ok(resolveCheck);
+
+    await store.domain.quickAddTask('Edited mid-check', store.filters.todayDay());
+    assert.equal(store.drive.dirty(), true);
+    resolveCheck(true);
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(confirmUploadCalls, 1);
+    assert.equal(store.drive.dirty(), false);
+
+    // 2. Simulate OS sleep past token expiry without the long setTimeout firing:
+    // mutating immediately syncs hasGoogleToken -> false instead of sticking in "Saving..."
+    now += 3600 * 1000;
+    await store.domain.quickAddTask('After sleep edit', store.filters.todayDay());
+    assert.equal(store.drive.dirty(), true);
+    assert.equal(store.auth.hasGoogleToken(), false);
+
+    // 3. Reconnect, sleep past expiry again, and return tab to visible without any edit:
+    // visibilitychange immediately flips hasGoogleToken -> false
+    await store.auth.reconnectGoogle();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(store.auth.hasGoogleToken(), true);
+    assert.equal(store.drive.dirty(), false);
+
+    now += 3600 * 1000;
+    visibilityState = 'visible';
+    for (const fn of docListeners.get('visibilitychange') ?? []) fn();
+    assert.equal(store.auth.hasGoogleToken(), false);
+  } finally {
+    store.dispose();
+  }
+});

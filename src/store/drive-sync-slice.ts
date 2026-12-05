@@ -205,7 +205,7 @@ export function createDriveSyncSlice(deps: DriveSyncSliceDeps): DriveSyncSlice {
             readModeUntracked(),
             deps.session.getAccessToken()
           )) ?? false;
-        if (unchanged) {
+        if (unchanged && !untrack(dirty)) {
           markSyncedClean();
           lifecycle.markBackgroundCheckNow();
           await deps.onAfterAutoSync?.();

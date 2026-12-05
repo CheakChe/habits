@@ -46,6 +46,7 @@ export function createAuthSlice(deps: AuthSliceDeps): AuthSlice {
   let unsubscribeAuth: (() => void) | null = null;
   let tokenExpiryTimer: number | null = null;
   let onlineListenerAttached = false;
+  let visibilityListenerAttached = false;
 
   const clearTokenExpiryTimer = (): void => {
     if (tokenExpiryTimer !== null) {
@@ -65,13 +66,32 @@ export function createAuthSlice(deps: AuthSliceDeps): AuthSlice {
     }, delayMs + 50);
   };
 
+  const syncTokenFreshness = (): void => {
+    const hasToken = deps.session.hasAccessToken();
+    setHasGoogleToken(hasToken);
+    if (hasToken) {
+      scheduleTokenExpiryTimer();
+    } else {
+      clearTokenExpiryTimer();
+    }
+  };
+
   const preloadGisScript = (): void => {
     void deps.session.preloadGisScript?.();
   };
 
   const handleOnline = (): void => {
     if (mode() === 'google') {
+      syncTokenFreshness();
       preloadGisScript();
+    }
+  };
+
+  const handleVisibilityChange = (): void => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      if (mode() === 'google') {
+        syncTokenFreshness();
+      }
     }
   };
 
@@ -98,6 +118,15 @@ export function createAuthSlice(deps: AuthSliceDeps): AuthSlice {
       window.addEventListener('online', handleOnline);
       onlineListenerAttached = true;
     }
+
+    if (
+      typeof document !== 'undefined' &&
+      typeof document.addEventListener === 'function' &&
+      !visibilityListenerAttached
+    ) {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      visibilityListenerAttached = true;
+    }
   };
 
   const dispose = (): void => {
@@ -112,6 +141,14 @@ export function createAuthSlice(deps: AuthSliceDeps): AuthSlice {
     ) {
       window.removeEventListener('online', handleOnline);
       onlineListenerAttached = false;
+    }
+    if (
+      visibilityListenerAttached &&
+      typeof document !== 'undefined' &&
+      typeof document.removeEventListener === 'function'
+    ) {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      visibilityListenerAttached = false;
     }
     clearTokenExpiryTimer();
   };

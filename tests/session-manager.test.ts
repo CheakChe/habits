@@ -86,10 +86,15 @@ test('SessionManager uses GIS token client, caches token only in RAM, tracks exp
   await manager.signInWithGoogle({ interactiveAccountPicker: false });
   assert.deepEqual(requests[1], { prompt: '', hint: 'alex@example.com' });
 
-  // Token automatically invalidates after expires_in - 60s
+  // Token automatically invalidates after expires_in - 60s and notifies auth listeners once
+  const expiryEvents: Array<{ hasToken: boolean; email: string | null }> = [];
+  const unsubExpiry = manager.subscribeAuthChanges((state) => expiryEvents.push(state));
   now += 3600 * 1000;
   assert.equal(manager.hasAccessToken(), false);
   assert.equal(manager.getAccessToken(), null);
+  assert.equal(manager.hasAccessToken(), false);
+  unsubExpiry();
+  assert.deepEqual(expiryEvents, [{ hasToken: false, email: 'alex@example.com' }]);
 });
 
 test('SessionManager retries with consent prompt when GIS returns interaction_required or missing scopes', async () => {

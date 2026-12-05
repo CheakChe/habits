@@ -182,6 +182,7 @@ export class SessionManager {
     if (this.tokenExpiresAt > 0 && this.nowFn() >= this.tokenExpiresAt) {
       this.cachedAccessToken = null;
       this.tokenExpiresAt = 0;
+      this.notifyAuthListeners();
       return false;
     }
     return true;
